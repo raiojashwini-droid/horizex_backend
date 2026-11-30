@@ -2,6 +2,8 @@ import { Router, Request, Response } from 'express';
 import { prisma } from '../../config/db';
 import { authenticate } from '../../middlewares/auth.middleware';
 import { RentRollService } from '../reports/rentRoll.service';
+import { hashPassword } from '../../utils/password.util';
+import { uploadBase64Image } from '../../config/cloudinary';
 
 const router = Router();
 router.use(authenticate);
@@ -52,12 +54,92 @@ router.get('/profile', async (req: Request, res: Response) => {
       if (firstProp?.name) propertyName = firstProp.name;
     }
 
+    let profilePictureUrl = null;
+    try {
+      const extraNote = await prisma.note.findFirst({
+        where: { targetType: 'USER_PROFILE_EXTRA', targetId: req.user?.userId },
+      });
+      if (extraNote?.content) {
+        const parsed = JSON.parse(extraNote.content);
+        profilePictureUrl = parsed.profilePictureUrl || null;
+      }
+    } catch (_) {}
+
+    const firstName = user?.firstName || '';
+    const lastName = user?.lastName || '';
+
     return res.json({
       id: user?.id,
-      name: user ? `${user.firstName} ${user.lastName}`.trim() : 'Demo Owner',
+      name: `${firstName} ${lastName}`.trim() || 'Owner',
+      firstName,
+      lastName,
       email: user?.email || '',
-      phone: user?.phone || '+1 (514) 555-0192',
+      phone: user?.phone || '',
       propertyName,
+      role: 'OWNER'
+    });
+  } catch (err: any) {
+    return res.status(500).json({ message: err.message });
+  }
+});
+
+router.put('/profile', async (req: Request, res: Response) => {
+  try {
+    const userId = req.user?.userId;
+    const { firstName, lastName, phone, password, profilePictureUrl } = req.body;
+
+    const updateUserData: any = {};
+    if (firstName !== undefined) updateUserData.firstName = firstName;
+    if (lastName !== undefined) updateUserData.lastName = lastName;
+    if (phone !== undefined) updateUserData.phone = phone;
+    if (password && String(password).trim().length >= 6) {
+      updateUserData.passwordHash = await hashPassword(String(password).trim());
+    }
+
+    if (userId) {
+      await prisma.user.update({
+        where: { id: userId },
+        data: updateUserData,
+      });
+
+      let finalPhotoUrl = profilePictureUrl;
+      if (profilePictureUrl && typeof profilePictureUrl === 'string' && profilePictureUrl.startsWith('data:image/')) {
+        try {
+          const cloudRes = await uploadBase64Image(profilePictureUrl, 'horizex_profiles');
+          if (cloudRes?.url) {
+            finalPhotoUrl = cloudRes.url;
+          }
+        } catch (e) {}
+      }
+
+      if (finalPhotoUrl) {
+        const existingNote = await prisma.note.findFirst({
+          where: { targetType: 'USER_PROFILE_EXTRA', targetId: userId },
+        });
+        if (existingNote) {
+          const prev = JSON.parse(existingNote.content || '{}');
+          await prisma.note.update({
+            where: { id: existingNote.id },
+            data: { content: JSON.stringify({ ...prev, profilePictureUrl: finalPhotoUrl }) },
+          });
+        } else {
+          await prisma.note.create({
+            data: {
+              authorId: userId,
+              targetType: 'USER_PROFILE_EXTRA',
+              targetId: userId,
+              title: 'User Profile Extra',
+              content: JSON.stringify({ profilePictureUrl: finalPhotoUrl }),
+            },
+          });
+        }
+      }
+    }
+
+    return res.json({
+      success: true,
+      message: 'Profile updated successfully',
+      data: { firstName, lastName, phone }
     });
   } catch (err: any) {
     return res.status(500).json({ message: err.message });
