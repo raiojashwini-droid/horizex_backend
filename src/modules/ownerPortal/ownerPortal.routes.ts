@@ -961,8 +961,8 @@ router.get('/reports', async (req: Request, res: Response) => {
               id: `inv-${inv.id}`,
               property: p.name,
               date: invDate.toISOString().split('T')[0],
-              type: inv.type === 'RENT' ? 'RENT PAYMENT' : (inv.type || 'PAYMENT'),
-              category: `${inv.type || 'Charge'} (Unit ${u.unitNumber})`,
+              type: inv.category === 'RENT' ? 'RENT PAYMENT' : (inv.category || 'PAYMENT'),
+              category: `${inv.category || 'Charge'} (Unit ${u.unitNumber})`,
               amount: amtPaid > 0 ? amtPaid : amtDue,
               gross: amtDue,
               deductions: Math.max(0, amtDue - amtPaid),
@@ -1027,10 +1027,6 @@ router.get('/reports', async (req: Request, res: Response) => {
         portfolioName: propName,
       },
     });
-  } catch (err: any) {
-    return res.status(500).json({ message: err.message });
-  }
-});
   } catch (err: any) {
     return res.status(500).json({ message: err.message });
   }
