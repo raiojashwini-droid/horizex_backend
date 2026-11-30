@@ -14,6 +14,7 @@ import talCasesRouter from './modules/talCases/talCases.routes';
 import communicationsRouter from './modules/communications/communications.routes';
 import analyticsRouter from './modules/analytics/analytics.routes';
 import extraRouter from './modules/extra/extra.routes';
+import { getPublicBranding } from './modules/extra/extra.controller';
 import employeesRouter from './modules/employees/employees.routes';
 import payrollRouter, { shiftsRouter, leavesRouter, overtimeRouter, runsRouter } from './modules/payroll/payroll.routes';
 import tenantPortalRouter from './modules/tenantPortal/tenantPortal.routes';
@@ -50,6 +51,9 @@ router.get('/health', (req, res) => {
     timestamp: new Date().toISOString(),
   });
 });
+
+// Public Company Branding (Accessible for Login, Admin, Tenant & Owner portals)
+router.get('/public/branding', getPublicBranding);
 
 // Authentication
 router.use('/auth', authRouter);

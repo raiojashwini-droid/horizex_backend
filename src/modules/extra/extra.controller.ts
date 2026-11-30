@@ -2,6 +2,7 @@ import { Request, Response, NextFunction } from 'express';
 import { prisma } from '../../config/db';
 import { sendSuccess } from '../../utils/apiResponse.util';
 import { AppError } from '../../middlewares/errorHandler';
+import { uploadBase64Image } from '../../config/cloudinary';
 
 // Unit Types
 export const listUnitTypes = async (req: Request, res: Response, next: NextFunction) => {
@@ -614,7 +615,7 @@ let inMemorySettings: Record<string, any> = {
   twoFactor: false,
   companyName: 'Horizex Real Estate Corp',
   companyAddress: '1450 Boulevard René-Lévesque Ouest, Montréal, QC H3G 1T7',
-  companyLogo: 'https://example.com/logo.png',
+  companyLogo: '/assets/new_logo.jpeg',
   companyPhone: '+1 (514) 555-0199',
   GLOBAL_EMAIL_SIGNATURE: '<p>Best regards,<br><b>Horizex Team</b></p>',
   currency: 'CAD ($)',
@@ -622,11 +623,76 @@ let inMemorySettings: Record<string, any> = {
   lateFee: 5,
 };
 
+const loadPersistedSettings = async (): Promise<Record<string, any>> => {
+  try {
+    const note = await prisma.note.findFirst({
+      where: { targetType: 'SYSTEM_SETTINGS', targetId: 'GLOBAL' },
+    });
+    if (note?.content) {
+      const parsed = JSON.parse(note.content);
+      inMemorySettings = { ...inMemorySettings, ...parsed };
+      return inMemorySettings;
+    }
+  } catch (e) {
+    console.warn('Error loading persisted settings:', e);
+  }
+  return inMemorySettings;
+};
+
+const persistSettings = async (settings: Record<string, any>, authorId?: string) => {
+  try {
+    const existing = await prisma.note.findFirst({
+      where: { targetType: 'SYSTEM_SETTINGS', targetId: 'GLOBAL' },
+    });
+    if (existing) {
+      await prisma.note.update({
+        where: { id: existing.id },
+        data: { content: JSON.stringify(settings) },
+      });
+    } else {
+      let resolvedAuthorId = authorId;
+      if (!resolvedAuthorId) {
+        const firstUser = await prisma.user.findFirst({ select: { id: true } });
+        resolvedAuthorId = firstUser?.id;
+      }
+      if (resolvedAuthorId) {
+        await prisma.note.create({
+          data: {
+            authorId: resolvedAuthorId,
+            targetType: 'SYSTEM_SETTINGS',
+            targetId: 'GLOBAL',
+            content: JSON.stringify(settings),
+            title: 'System Settings',
+          },
+        });
+      }
+    }
+  } catch (e) {
+    console.warn('Error persisting settings:', e);
+  }
+};
+
+export const getPublicBranding = async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const settings = await loadPersistedSettings();
+    return sendSuccess(res, {
+      companyName: settings.companyName || 'Horizex Real Estate Corp',
+      companyLogo: settings.companyLogo || '/assets/new_logo.jpeg',
+      companyPhone: settings.companyPhone || '',
+      currency: settings.currency || 'CAD ($)',
+    }, 200);
+  } catch (err) {
+    return next(err);
+  }
+};
+
 export const getSettings = async (req: Request, res: Response, next: NextFunction) => {
   try {
     const isSuperAdmin = req.user?.role === 'SUPER_ADMIN';
     const effectiveCompanyId = (req.query.companyId as string) || req.user?.effectiveCompanyId;
     const companyId = isSuperAdmin ? ((req.query.companyId as string) || undefined) : effectiveCompanyId;
+
+    const currentSettings = await loadPersistedSettings();
 
     let company = null;
     if (companyId) {
@@ -636,8 +702,8 @@ export const getSettings = async (req: Request, res: Response, next: NextFunctio
     }
 
     if (company) {
-      inMemorySettings.companyName = company.name || inMemorySettings.companyName;
-      inMemorySettings.companyPhone = company.contactPhone || inMemorySettings.companyPhone;
+      currentSettings.companyName = company.name || currentSettings.companyName;
+      currentSettings.companyPhone = company.contactPhone || currentSettings.companyPhone;
     }
 
     let activeUsersCount = 0;
@@ -659,7 +725,7 @@ export const getSettings = async (req: Request, res: Response, next: NextFunctio
       lastBackup: new Date().toISOString(),
     };
 
-    return sendSuccess(res, { settings: inMemorySettings, stats }, 200);
+    return sendSuccess(res, { settings: currentSettings, stats }, 200);
   } catch (err) {
     return next(err);
   }
@@ -668,10 +734,26 @@ export const getSettings = async (req: Request, res: Response, next: NextFunctio
 export const saveSettings = async (req: Request, res: Response, next: NextFunction) => {
   try {
     const newSettings = req.body || {};
+
+    // Cloudinary upload for company logo if base64 provided
+    if (newSettings.companyLogo && typeof newSettings.companyLogo === 'string' && newSettings.companyLogo.startsWith('data:image/')) {
+      try {
+        const cloudRes = await uploadBase64Image(newSettings.companyLogo, 'horizex_branding');
+        if (cloudRes?.url) {
+          newSettings.companyLogo = cloudRes.url;
+        }
+      } catch (cloudErr: any) {
+        console.warn('Cloudinary upload warning for company logo (fallback to direct URL):', cloudErr?.message || cloudErr);
+      }
+    }
+
     inMemorySettings = {
       ...inMemorySettings,
       ...newSettings,
     };
+
+    const authorId = (req as any).user?.userId || (req as any).user?.id;
+    await persistSettings(inMemorySettings, authorId);
 
     const isSuperAdmin = req.user?.role === 'SUPER_ADMIN';
     const effectiveCompanyId = (req.query.companyId as string) || req.user?.effectiveCompanyId;
