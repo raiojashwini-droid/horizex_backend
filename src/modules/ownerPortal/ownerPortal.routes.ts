@@ -849,40 +849,140 @@ router.get('/properties', async (req: Request, res: Response) => {
 router.get('/reports', async (req: Request, res: Response) => {
   try {
     const propertyIds = await getOwnerPropertyIds(req);
-    let propName = 'TestBuilding';
-    let targetProperty: any = null;
 
-    if (propertyIds.length > 0) {
-      targetProperty = await prisma.property.findUnique({
-        where: { id: propertyIds[0] },
-        include: {
-          units: {
-            include: {
-              leases: {
-                where: { isActive: true },
-                include: { tenant: true, invoices: { include: { payments: true } } },
-              },
-            },
+    // If owner has no assigned properties, return isolated empty state
+    if (propertyIds.length === 0) {
+      return res.json({
+        reports: [
+          {
+            id: 'monthly_summary',
+            type: 'monthly_summary',
+            title: 'Monthly Operating Statement',
+            description: 'Comprehensive month-by-month rental revenues, operating deductions, and net distribution totals.',
+            lastGenerated: new Date().toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }),
+            data: [],
           },
+          {
+            id: 'annual_overview',
+            type: 'annual_overview',
+            title: 'Annual Portfolio Performance',
+            description: 'Year-to-date annualized yield analysis, occupancy health, and historical performance tracking.',
+            lastGenerated: new Date().toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }),
+            data: [],
+          },
+          {
+            id: 'occupancy_stats',
+            type: 'occupancy_stats',
+            title: 'Occupancy & Turnover Analytics',
+            description: 'Detailed unit-by-unit occupancy census, average lease duration, and turnover pipeline overview.',
+            lastGenerated: new Date().toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }),
+            data: [],
+          },
+          {
+            id: 'tax_statement',
+            type: 'tax_statement',
+            title: 'Fiscal Tax & Assessment Summary',
+            description: 'Certified financial statements tailored for annual revenue service filing and property tax assessments.',
+            lastGenerated: new Date().toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }),
+            data: [],
+          },
+        ],
+        stats: {
+          totalRevenue: 0,
+          activeRecords: 0,
+          portfolioName: 'No Assigned Properties',
         },
       });
-      if (targetProperty?.name) propName = targetProperty.name;
-    } else {
-      targetProperty = await prisma.property.findFirst({
-        where: { isActive: true },
-        include: {
-          units: {
-            include: {
-              leases: {
-                where: { isActive: true },
-                include: { tenant: true, invoices: { include: { payments: true } } },
-              },
-            },
-          },
-        },
-      });
-      if (targetProperty?.name) propName = targetProperty.name;
     }
+
+    const properties = await prisma.property.findMany({
+      where: { id: { in: propertyIds }, isActive: true },
+      include: {
+        units: {
+          include: {
+            leases: {
+              where: { isActive: true },
+              include: {
+                tenant: true,
+                invoices: {
+                  include: { payments: true },
+                  orderBy: { dueDate: 'desc' },
+                },
+              },
+            },
+          },
+        },
+      },
+    });
+
+    const propName = properties.map((p) => p.name).join(', ') || 'Owner Portfolio';
+
+    // 1. Monthly Operating Statement rows from real invoices/payments
+    const now = new Date();
+    const currentMonth = now.getMonth();
+    const currentYear = now.getFullYear();
+
+    const monthlyData: any[] = [];
+    const annualData: any[] = [];
+    const occupancyData: any[] = [];
+    let totalRevenue = 0;
+
+    properties.forEach((p) => {
+      p.units.forEach((u) => {
+        // Occupancy row per unit
+        const activeLease = u.leases[0];
+        occupancyData.push({
+          id: `occ-${u.id}`,
+          property: p.name,
+          date: activeLease?.startDate ? new Date(activeLease.startDate).toISOString().split('T')[0] : now.toISOString().split('T')[0],
+          type: activeLease ? `OCCUPIED - UNIT ${u.unitNumber} (${u.bedrooms || 1} BED)` : `VACANT - UNIT ${u.unitNumber}`,
+          category: activeLease
+            ? `${activeLease.tenant?.firstName || ''} ${activeLease.tenant?.lastName || ''}`.trim() || 'Active Resident'
+            : 'Available for Lease',
+          amount: activeLease ? Number(activeLease.rentAmount) : Number(u.baseRent || 0),
+          gross: activeLease ? Number(activeLease.rentAmount) : Number(u.baseRent || 0),
+          deductions: 0,
+          net: activeLease ? Number(activeLease.rentAmount) : 0,
+          status: activeLease ? 'PAID' : 'VACANT',
+          period: activeLease ? 'Occupied' : 'Vacant',
+        });
+
+        u.leases.forEach((lease) => {
+          lease.invoices.forEach((inv) => {
+            const invDate = new Date(inv.dueDate || inv.createdAt);
+            const amtPaid = Number(inv.amountPaid || 0);
+            const amtDue = Number(inv.amountDue || 0);
+
+            if (amtPaid > 0) {
+              totalRevenue += amtPaid;
+            }
+
+            const row = {
+              id: `inv-${inv.id}`,
+              property: p.name,
+              date: invDate.toISOString().split('T')[0],
+              type: inv.type === 'RENT' ? 'RENT PAYMENT' : (inv.type || 'PAYMENT'),
+              category: `${inv.type || 'Charge'} (Unit ${u.unitNumber})`,
+              amount: amtPaid > 0 ? amtPaid : amtDue,
+              gross: amtDue,
+              deductions: Math.max(0, amtDue - amtPaid),
+              net: amtPaid,
+              status: inv.status === 'PAID' ? 'PAID' : inv.status,
+              period: invDate.toLocaleDateString('en-US', { month: 'long', year: 'numeric' }),
+            };
+
+            // Current year
+            if (invDate.getFullYear() === currentYear) {
+              annualData.push(row);
+              // Current month
+              if (invDate.getMonth() === currentMonth) {
+                monthlyData.push(row);
+              }
+            }
+          });
+        });
+      });
+    });
 
     const reports = [
       {
@@ -891,34 +991,7 @@ router.get('/reports', async (req: Request, res: Response) => {
         title: 'Monthly Operating Statement',
         description: 'Comprehensive month-by-month rental revenues, operating deductions, and net distribution totals.',
         lastGenerated: new Date().toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }),
-        data: [
-          {
-            id: 'mos-1',
-            property: propName,
-            date: '2026-11-18',
-            type: 'RENT PAYMENT',
-            category: 'Residential Rent (Unit 101)',
-            amount: 5000,
-            gross: 5000,
-            deductions: 400,
-            net: 4600,
-            status: 'PAID',
-            period: 'November 2026',
-          },
-          {
-            id: 'mos-2',
-            property: propName,
-            date: '2026-11-18',
-            type: 'SECURITY DEPOSIT',
-            category: 'Tenant Escrow Reserve (Unit 102)',
-            amount: 1000,
-            gross: 1000,
-            deductions: 0,
-            net: 1000,
-            status: 'PAID',
-            period: 'November 2026',
-          },
-        ],
+        data: monthlyData,
       },
       {
         id: 'annual_overview',
@@ -926,34 +999,7 @@ router.get('/reports', async (req: Request, res: Response) => {
         title: 'Annual Portfolio Performance',
         description: 'Year-to-date annualized yield analysis, occupancy health, and historical performance tracking.',
         lastGenerated: new Date().toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }),
-        data: [
-          {
-            id: 'app-1',
-            property: propName,
-            date: '2026-11-18',
-            type: 'ANNUAL YIELD - UNIT 101 (9.2% CAP)',
-            category: 'Annualized Revenue & Yield Analysis',
-            amount: 60000,
-            gross: 60000,
-            deductions: 4800,
-            net: 55200,
-            status: 'PAID',
-            period: 'YTD 2026',
-          },
-          {
-            id: 'app-2',
-            property: propName,
-            date: '2026-11-18',
-            type: 'ANNUAL YIELD - UNIT 102 (8.5% CAP)',
-            category: 'Annualized Revenue & Yield Analysis',
-            amount: 12000,
-            gross: 12000,
-            deductions: 1200,
-            net: 10800,
-            status: 'PAID',
-            period: 'YTD 2026',
-          },
-        ],
+        data: annualData,
       },
       {
         id: 'occupancy_stats',
@@ -961,34 +1007,7 @@ router.get('/reports', async (req: Request, res: Response) => {
         title: 'Occupancy & Turnover Analytics',
         description: 'Detailed unit-by-unit occupancy census, average lease duration, and turnover pipeline overview.',
         lastGenerated: new Date().toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }),
-        data: [
-          {
-            id: 'occ-1',
-            property: propName,
-            date: '2026-11-18',
-            type: 'OCCUPIED LEASE - UNIT 101 (2 BED)',
-            category: 'Active 12-Month Lease • Low Turnover Risk',
-            amount: 5000,
-            gross: 5000,
-            deductions: 0,
-            net: 5000,
-            status: 'PAID',
-            period: 'Occupied',
-          },
-          {
-            id: 'occ-2',
-            property: propName,
-            date: '2026-11-18',
-            type: 'OCCUPIED LEASE - UNIT 102 (1 BED)',
-            category: 'Active 12-Month Lease • Verified Resident',
-            amount: 1000,
-            gross: 1000,
-            deductions: 0,
-            net: 1000,
-            status: 'PAID',
-            period: 'Occupied',
-          },
-        ],
+        data: occupancyData,
       },
       {
         id: 'tax_statement',
@@ -996,45 +1015,22 @@ router.get('/reports', async (req: Request, res: Response) => {
         title: 'Fiscal Tax & Assessment Summary',
         description: 'Certified financial statements tailored for annual revenue service filing and property tax assessments.',
         lastGenerated: new Date().toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }),
-        data: [
-          {
-            id: 'tax-1',
-            property: propName,
-            date: '2026-11-18',
-            type: 'FISCAL TAX YEAR 2026 (ROLL-84920)',
-            category: 'Certified Revenue Statement • Compliant',
-            amount: 72000,
-            gross: 72000,
-            deductions: 5800,
-            net: 66200,
-            status: 'PAID',
-            period: 'Certified',
-          },
-          {
-            id: 'tax-2',
-            property: propName,
-            date: '2026-11-18',
-            type: 'FISCAL TAX YEAR 2025 (ROLL-84920)',
-            category: 'Official Record Filed • Certified',
-            amount: 68500,
-            gross: 68500,
-            deductions: 5400,
-            net: 63100,
-            status: 'PAID',
-            period: 'Filed',
-          },
-        ],
+        data: annualData,
       },
     ];
 
     return res.json({
       reports,
       stats: {
-        totalRevenue: 6000,
-        activeRecords: 8,
+        totalRevenue,
+        activeRecords: monthlyData.length + annualData.length + occupancyData.length,
         portfolioName: propName,
       },
     });
+  } catch (err: any) {
+    return res.status(500).json({ message: err.message });
+  }
+});
   } catch (err: any) {
     return res.status(500).json({ message: err.message });
   }
