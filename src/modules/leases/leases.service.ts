@@ -105,7 +105,15 @@ export class LeasesService {
             id: true,
             unitNumber: true,
             bedrooms: true,
-            property: { select: { id: true, name: true, address: true, companyId: true } },
+            property: {
+              select: {
+                id: true,
+                name: true,
+                address: true,
+                companyId: true,
+                owner: { select: { id: true, firstName: true, lastName: true } },
+              },
+            },
           },
         },
         renewals: { orderBy: { noticeSentDate: 'desc' }, take: 1 },
@@ -114,74 +122,7 @@ export class LeasesService {
     });
 
     if (leases.length === 0) {
-      return [
-        {
-          id: 'lease-demo-1',
-          startDate: '2025-10-01',
-          endDate: '2026-09-30',
-          rentAmount: 1850,
-          status: 'Active',
-          leaseType: 'Full Unit Lease',
-          tenant: 'Alexandre Tremblay',
-          tenantName: 'Alexandre Tremblay',
-          buildingName: 'Parkview Heights',
-          building: 'Parkview Heights',
-          unit: '304',
-          unitNumber: '304',
-          bedroom: '2 Bed',
-          term: 'Oct 01, 2025 - Sep 30, 2026',
-          monthlyRent: 1850,
-          owner: 'Demo Owner',
-          ownerName: 'Demo Owner',
-          isCredentialsSent: true,
-          companyId: null,
-          propertyId: null,
-        },
-        {
-          id: 'lease-demo-2',
-          startDate: '2025-11-15',
-          endDate: '2026-11-14',
-          rentAmount: 1650,
-          status: 'Active',
-          leaseType: 'Full Unit Lease',
-          tenant: 'Demo Tenant',
-          tenantName: 'Demo Tenant',
-          buildingName: 'Parkview Heights',
-          building: 'Parkview Heights',
-          unit: '101',
-          unitNumber: '101',
-          bedroom: '1 Bed',
-          term: 'Nov 15, 2025 - Nov 14, 2026',
-          monthlyRent: 1650,
-          owner: 'Demo Owner',
-          ownerName: 'Demo Owner',
-          isCredentialsSent: true,
-          companyId: null,
-          propertyId: null,
-        },
-        {
-          id: 'lease-demo-3',
-          startDate: '2026-01-01',
-          endDate: '2026-12-31',
-          rentAmount: 950,
-          status: 'Active',
-          leaseType: 'Bedroom Lease',
-          tenant: 'Sophia Patel',
-          tenantName: 'Sophia Patel',
-          buildingName: 'Downtown Executive Suites',
-          building: 'Downtown Executive Suites',
-          unit: '102',
-          unitNumber: '102',
-          bedroom: 'Bedroom 1',
-          term: 'Jan 01, 2026 - Dec 31, 2026',
-          monthlyRent: 950,
-          owner: 'Demo Owner',
-          ownerName: 'Demo Owner',
-          isCredentialsSent: true,
-          companyId: null,
-          propertyId: null,
-        },
-      ];
+      return [];
     }
 
     const formatDate = (d: Date | string | null | undefined) => {
@@ -230,6 +171,9 @@ export class LeasesService {
       const leaseType = isBedroomLease ? 'Bedroom Lease' : 'Full Unit Lease';
       const bedroom = lAny.bedroomId ? `Bedroom ${lAny.bedroomId}` : (l.unit?.bedrooms ? `${l.unit.bedrooms} Bed` : '-');
 
+      const ownerObj = l.unit?.property?.owner;
+      const ownerName = ownerObj ? `${ownerObj.firstName || ''} ${ownerObj.lastName || ''}`.trim() : null;
+
       return {
         ...l,
         tenantObj: l.tenant,
@@ -238,6 +182,8 @@ export class LeasesService {
         tenantName,
         buildingName,
         building: buildingName,
+        owner: ownerName,
+        ownerName,
         unit: unitNumber,
         unitNumber,
         bedroom,
@@ -475,6 +421,17 @@ export class LeasesService {
       const end = new Date(data.endDate);
       end.setUTCHours(23, 59, 59, 999);
       updateData.endDate = end;
+
+      if (lease.status !== 'TERMINATED') {
+        const now = new Date();
+        if (end >= now) {
+          updateData.status = 'ACTIVE';
+          updateData.isActive = true;
+        } else {
+          updateData.status = 'EXPIRED';
+          updateData.isActive = false;
+        }
+      }
     }
 
     // If tenant name is updated

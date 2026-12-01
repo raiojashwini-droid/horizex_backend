@@ -18,8 +18,11 @@ export const renewLeaseSchema = z.object({
     id: z.string().uuid(),
   }),
   body: z.object({
-    proposedRent: z.number().positive('Proposed rent must be positive'),
-    proposedEndDate: z.string().datetime('Valid proposed end date is required'),
+    proposedRent: z.coerce.number().positive('Proposed rent must be positive'),
+    proposedEndDate: z
+      .string()
+      .min(1, 'Valid proposed end date is required')
+      .refine((val) => !Number.isNaN(Date.parse(val)), 'Valid proposed end date is required'),
   }),
 });
 
