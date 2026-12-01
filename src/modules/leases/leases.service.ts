@@ -545,9 +545,26 @@ export class LeasesService {
 
     const tenant = renewal.lease?.tenant;
     const property = renewal.lease?.unit?.property;
+    const formatDate = (d: Date | string | null | undefined) => {
+      if (!d) return '-';
+      const date = new Date(d);
+      if (isNaN(date.getTime())) return String(d);
+      return date.toLocaleDateString('en-CA', { timeZone: 'UTC', month: 'short', day: '2-digit', year: 'numeric' });
+    };
+
+    const currentRent = Number(renewal.lease?.rentAmount || 0);
+    const proposedRent = Number(renewal.proposedRent || 0);
 
     return {
       ...renewal,
+      proposedRent,
+      currentRent,
+      leaseStart: formatDate(renewal.lease?.startDate),
+      leaseEnd: formatDate(renewal.lease?.endDate),
+      renewalDueDate: formatDate(renewal.proposedEndDate),
+      proposedNewTerm: `${formatDate(renewal.lease?.endDate)} - ${formatDate(renewal.proposedEndDate)}`,
+      noticeSent: Boolean(renewal.noticeSentDate),
+      noticeDate: renewal.noticeSentDate ? formatDate(renewal.noticeSentDate) : null,
       tenantName: tenant ? `${tenant.firstName} ${tenant.lastName}`.trim() : 'Unknown',
       propertyName: property?.name || 'Unknown',
       unitNumber: renewal.lease?.unit?.unitNumber || '-',
@@ -589,19 +606,27 @@ export class LeasesService {
   ) {
     const renewal = await this.getRenewalById(id, companyId);
 
-    const validStatus = status as any;
+    if (renewal.status === 'REJECTED') {
+      throw new AppError('Rejected renewal is read-only and cannot be modified', 400, 'RENEWAL_LOCKED');
+    }
+
+    const normalizedStatus = String(status || '').toUpperCase().replace(/\s+/g, '_');
+    const mappedStatus = normalizedStatus === 'REFUSED' ? 'REJECTED' : normalizedStatus;
+    const validStatus = mappedStatus as any;
+
     const updated = await prisma.leaseRenewal.update({
       where: { id: renewal.id },
       data: { status: validStatus },
     });
 
-    if (status === 'ACCEPTED') {
+    if (mappedStatus === 'ACCEPTED') {
       await prisma.lease.update({
         where: { id: renewal.leaseId },
         data: {
           endDate: renewal.proposedEndDate,
           rentAmount: renewal.proposedRent,
           status: 'ACTIVE',
+          isActive: true,
         },
       });
     }
