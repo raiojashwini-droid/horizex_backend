@@ -8,10 +8,10 @@ router.use(authenticate);
 
 const ENTITY_TYPE = 'RentalApplication';
 
-const parseRecord = (log: { entityId: string | null; newData: string | null }) => {
+const parseRecord = (log: { entityId: string; newData: unknown }) => {
   if (!log.newData) return null;
   try {
-    const parsed = JSON.parse(log.newData);
+    const parsed = typeof log.newData === 'string' ? JSON.parse(log.newData) : (log.newData as Record<string, any>);
     return { ...parsed, id: parsed.id || log.entityId };
   } catch {
     return null;
@@ -26,7 +26,7 @@ router.get(
     try {
       const logs = await prisma.auditLog.findMany({
         where: { entityType: ENTITY_TYPE },
-        orderBy: { createdAt: 'desc' },
+        orderBy: { timestamp: 'desc' },
       });
       const applications = logs.map(parseRecord).filter(Boolean);
       return res.json({
@@ -86,7 +86,9 @@ router.put(
         where: { entityType: ENTITY_TYPE, entityId: id },
       });
 
-      const currentData = existing?.newData ? JSON.parse(existing.newData) : {};
+      const currentData = existing?.newData
+        ? (typeof existing.newData === 'string' ? JSON.parse(existing.newData) : (existing.newData as Record<string, any>))
+        : {};
       const updatedApp = {
         ...currentData,
         ...req.body,
