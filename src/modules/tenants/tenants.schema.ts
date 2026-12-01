@@ -7,6 +7,7 @@ export const createTenantSchema = z.object({
     lastName: z.string().optional(),
     email: z.string().email('Valid email is required').or(z.literal('')).optional(),
     phone: z.string().optional(),
+    password: z.string().min(6, 'Password must be at least 6 characters').or(z.literal('')).optional(),
     emergencyContact: z.string().optional(),
   }).passthrough(),
 });
@@ -20,6 +21,7 @@ export const updateTenantSchema = z.object({
     lastName: z.string().optional(),
     email: z.string().email('Valid email is required').or(z.literal('')).optional(),
     phone: z.string().optional(),
+    password: z.string().min(6, 'Password must be at least 6 characters').or(z.literal('')).optional(),
     emergencyContact: z.string().optional(),
   }).passthrough(),
 });

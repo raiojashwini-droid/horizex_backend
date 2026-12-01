@@ -253,6 +253,12 @@ export class TenantsService {
       throw new AppError('Tenant with this email already exists', 409, 'DUPLICATE_TENANT_EMAIL');
     }
 
+    if (type !== 'Resident' && email && !email.includes('@occupant.internal')) {
+      if (!data.password || typeof data.password !== 'string' || data.password.trim().length < 6) {
+        throw new AppError('Password is required and must be at least 6 characters', 400, 'VALIDATION_ERROR');
+      }
+    }
+
     const phone = (data.phone || '').trim() || '+10000000000';
 
     // Store rich metadata in emergencyContact
@@ -293,9 +299,9 @@ export class TenantsService {
       },
     });
 
-    // Create user login account strictly for Individual Tenant with default password '123456'
-    if (type === 'Individual' && email && !email.includes('@occupant.internal')) {
-      const passwordHash = await hashPassword('123456');
+    // Create user login account for billable Tenants (Individual & Company) with the exact password provided
+    if (type !== 'Resident' && email && !email.includes('@occupant.internal')) {
+      const passwordHash = await hashPassword(data.password);
 
       await prisma.user.upsert({
         where: { email },
@@ -389,6 +395,12 @@ export class TenantsService {
       prismaUpdateData.email = data.email;
     }
 
+    if (data.password !== undefined && data.password !== '') {
+      if (typeof data.password !== 'string' || data.password.trim().length < 6) {
+        throw new AppError('Password must be at least 6 characters', 400, 'VALIDATION_ERROR');
+      }
+    }
+
     const updated = await prisma.tenant.update({
       where: { id: oldTenant.id },
       data: prismaUpdateData,
@@ -398,6 +410,14 @@ export class TenantsService {
         },
       },
     });
+
+    if (data.password && typeof data.password === 'string' && data.password.trim().length >= 6 && !updated.email.includes('@occupant.internal')) {
+      const passwordHash = await hashPassword(data.password);
+      await prisma.user.updateMany({
+        where: { email: updated.email },
+        data: { passwordHash },
+      });
+    }
 
     await createAuditLog({
       userId: actorUserId,

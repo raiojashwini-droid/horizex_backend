@@ -57,10 +57,17 @@ router.post(
   authorizeRoles('ADMIN', 'SUPER_ADMIN', 'COMPANY_ADMIN'),
   async (req: Request, res: Response) => {
     try {
-      const { firstName, lastName, email, phone } = req.body;
+      const { firstName, lastName, email, phone, password } = req.body;
 
       if (!email) {
         return res.status(400).json({ success: false, message: 'Email is required' });
+      }
+
+      if (!password || typeof password !== 'string' || password.trim().length < 6) {
+        return res.status(400).json({
+          success: false,
+          message: 'Password is required and must be at least 6 characters',
+        });
       }
 
       // Check if user exists
@@ -69,7 +76,7 @@ router.post(
         return res.status(400).json({ success: false, message: 'User with this email already exists' });
       }
 
-      const passwordHash = await bcrypt.hash('123456', 10);
+      const passwordHash = await bcrypt.hash(password, 10);
 
       const user = await prisma.user.create({
         data: {
@@ -105,6 +112,13 @@ router.put(
     try {
       const { id } = req.params;
       const { firstName, lastName, email, phone, password } = req.body;
+
+      if (password !== undefined && password !== '' && (typeof password !== 'string' || password.trim().length < 6)) {
+        return res.status(400).json({
+          success: false,
+          message: 'Password must be at least 6 characters',
+        });
+      }
 
       const user = await prisma.user.update({
         where: { id },
