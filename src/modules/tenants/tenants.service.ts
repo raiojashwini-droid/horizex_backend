@@ -253,7 +253,7 @@ export class TenantsService {
       throw new AppError('Tenant with this email already exists', 409, 'DUPLICATE_TENANT_EMAIL');
     }
 
-    if (type !== 'Resident' && email && !email.includes('@occupant.internal')) {
+    if (type !== 'Company' && email && !email.includes('@occupant.internal')) {
       if (!data.password || typeof data.password !== 'string' || data.password.trim().length < 6) {
         throw new AppError('Password is required and must be at least 6 characters', 400, 'VALIDATION_ERROR');
       }
@@ -299,8 +299,8 @@ export class TenantsService {
       },
     });
 
-    // Create user login account for billable Tenants (Individual & Company) with the exact password provided
-    if (type !== 'Resident' && email && !email.includes('@occupant.internal')) {
+    // Create user login account for Individual & Resident Tenants with the exact password provided
+    if (type !== 'Company' && email && !email.includes('@occupant.internal')) {
       const passwordHash = await hashPassword(data.password);
 
       await prisma.user.upsert({
