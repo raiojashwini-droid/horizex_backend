@@ -267,7 +267,10 @@ export class UnitsService {
       where: { id },
       include: {
         property: {
-          include: { company: { select: { id: true, name: true } } },
+          include: {
+            company: { select: { id: true, name: true } },
+            owner: { select: { id: true, firstName: true, lastName: true } },
+          },
         },
         unitType: true,
         readiness: true,
@@ -294,11 +297,12 @@ export class UnitsService {
       throw new AppError('Unit not found or access denied', 404, 'UNIT_NOT_FOUND');
     }
 
-    const isVacantOrTurnover = unit.status === 'VACANT' || unit.status === 'TURNOVER';
-    const trueActiveLease = !isVacantOrTurnover
-      ? unit.leases?.find((l) => l.status === 'ACTIVE' && l.isActive) || unit.leases?.[0]
-      : null;
+    const now = new Date();
+    const trueActiveLease =
+      unit.leases?.find((l) => l.status === 'ACTIVE' && l.isActive && new Date(l.endDate) >= now) ||
+      null;
     const activeLease = trueActiveLease || null;
+    const effectiveUnitStatus = activeLease ? 'OCCUPIED' : unit.status;
 
     let meta: any = {};
     try {
@@ -313,10 +317,12 @@ export class UnitsService {
     today.setHours(0, 0, 0, 0);
     const vacantSince = unit.updatedAt ? new Date(unit.updatedAt) : new Date(unit.createdAt);
     const marketAge = Math.max(0, Math.floor((today.getTime() - vacantSince.getTime()) / (1000 * 60 * 60 * 24)));
-    const availability_status = unit.status === 'VACANT' ? 'Available' : (unit.status === 'TURNOVER' ? 'Under Turnover' : 'Occupied');
+    const availability_status = effectiveUnitStatus === 'VACANT' ? 'Available' : (effectiveUnitStatus === 'TURNOVER' ? 'Under Turnover' : 'Occupied');
     const ready_for_leasing = Boolean(meta.unit_ready_completed || meta.completion?.unit_ready || unit.readiness?.stage === 'READY_TO_LEASE');
     const civicNumber = (unit as any).civicNumber || unit.property?.address?.split(',')?.[0]?.trim() || unit.property?.address || null;
-    const current_owner = meta.current_owner || (unit.status === 'TURNOVER' ? 'GC' : 'Horizex Management');
+    const propOwner = (unit.property as any)?.owner;
+    const propOwnerName = propOwner ? `${propOwner.firstName || ''} ${propOwner.lastName || ''}`.trim() : '';
+    const current_owner = propOwnerName || meta.current_owner || (effectiveUnitStatus === 'TURNOVER' ? 'GC' : '-');
 
     const count = Math.max(1, Number(unit.bedrooms) || 1);
     const identifiers: string[] = Array.isArray(unit.bedroomDetails)
@@ -344,6 +350,7 @@ export class UnitsService {
 
     return {
       ...unit,
+      status: effectiveUnitStatus,
       ...stepFields,
       completion: meta.completion || {},
       targetDates: meta.targetDates || {},

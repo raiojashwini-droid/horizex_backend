@@ -454,6 +454,13 @@ export class LeasesService {
       },
     });
 
+    if (updateData.status === 'ACTIVE') {
+      await prisma.unit.update({
+        where: { id: lease.unitId },
+        data: { status: 'OCCUPIED' },
+      }).catch(() => {});
+    }
+
     await createAuditLog({
       userId: actorUserId,
       action: 'UPDATE_LEASE',
@@ -629,6 +636,10 @@ export class LeasesService {
           isActive: true,
         },
       });
+      await prisma.unit.update({
+        where: { id: renewal.lease.unitId },
+        data: { status: 'OCCUPIED' },
+      }).catch(() => {});
     }
 
     await createAuditLog({

@@ -317,6 +317,11 @@ router.get('/lease', async (req: Request, res: Response) => {
       });
     }
 
+    const renewals = await prisma.leaseRenewal.findMany({
+      where: { leaseId: lease.id },
+      orderBy: { noticeSentDate: 'desc' },
+    });
+
     return res.json({
       hasLease: true,
       id: lease.id,
@@ -329,7 +334,14 @@ router.get('/lease', async (req: Request, res: Response) => {
       rent: Number(lease.rentAmount || 0),
       deposit: Number(lease.depositAmount || 0),
       status: lease.status || 'ACTIVE',
-      adminPhone
+      adminPhone,
+      renewals: renewals.map((r) => ({
+        id: r.id,
+        proposedRent: Number(r.proposedRent || 0),
+        proposedEndDate: r.proposedEndDate,
+        status: r.status,
+        noticeSentDate: r.noticeSentDate,
+      })),
     });
   } catch (err: any) {
     return res.status(500).json({ message: err.message });
