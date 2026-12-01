@@ -584,6 +584,18 @@ export class UnitsService {
       });
     } catch (e) {}
 
+    // Ensure reserved prospect is also created/linked in Tenant Directory
+    if (data.reserved_flag && !data.reserved_by_id && (data.reserve_firstName || data.reserve_email)) {
+      const linkedTenantId = await this.syncReservedProspectTenant(unit, data);
+      if (linkedTenantId) {
+        notesMeta.reserved_by_id = linkedTenantId;
+        await prisma.unitReadiness.update({
+          where: { unitId: unit.id },
+          data: { notes: JSON.stringify(notesMeta) },
+        }).catch(() => {});
+      }
+    }
+
     await createAuditLog({
       userId: actorUserId,
       action: 'CREATE_UNIT',
@@ -593,6 +605,53 @@ export class UnitsService {
     });
 
     return unit;
+  }
+
+  private static async syncReservedProspectTenant(unit: any, data: any): Promise<string | null> {
+    try {
+      const companyId = unit?.property?.companyId;
+      if (!companyId) return null;
+
+      const rawEmail = (data.reserve_email || '').trim().toLowerCase();
+      const email = rawEmail || `prospect_${unit.id}@occupant.internal`;
+      const firstName = (data.reserve_firstName || '').trim() || 'Prospect';
+      const lastName = (data.reserve_lastName || '').trim() || 'Tenant';
+      const phone = (data.reserve_phone || '').trim() || '+10000000000';
+
+      const existing = await prisma.tenant.findUnique({ where: { email } });
+      if (existing) {
+        if (!existing.isActive) {
+          await prisma.tenant.update({
+            where: { id: existing.id },
+            data: { isActive: true, firstName, lastName, phone },
+          });
+        }
+        return existing.id;
+      }
+
+      const metadata = {
+        type: 'Individual',
+        propertyId: unit.propertyId || null,
+        propertyName: unit.property?.name || null,
+        unitId: unit.id || null,
+        unitNumber: unit.unitNumber || null,
+      };
+
+      const created = await prisma.tenant.create({
+        data: {
+          companyId,
+          firstName,
+          lastName,
+          email,
+          phone,
+          emergencyContact: JSON.stringify(metadata),
+        },
+      });
+      return created.id;
+    } catch (err) {
+      console.error('syncReservedProspectTenant error:', err);
+      return null;
+    }
   }
 
   static async updateUnit(
@@ -699,6 +758,18 @@ export class UnitsService {
       ...(data.tentative_move_in_date !== undefined ? { tentative_move_in_date: data.tentative_move_in_date } : {}),
       ...(Array.isArray(data.bedroomIdentifiers) ? { bedroomIdentifiers: data.bedroomIdentifiers } : {}),
     };
+
+    if (updated.reservedFlag && !newMeta.reserved_by_id && (data.reserve_firstName || data.reserve_email || updated.reserveFirstName || updated.reserveEmail)) {
+      const linkedTenantId = await this.syncReservedProspectTenant(updated, {
+        reserve_firstName: data.reserve_firstName ?? updated.reserveFirstName,
+        reserve_lastName: data.reserve_lastName ?? updated.reserveLastName,
+        reserve_email: data.reserve_email ?? updated.reserveEmail,
+        reserve_phone: data.reserve_phone ?? updated.reservePhone,
+      });
+      if (linkedTenantId) {
+        newMeta.reserved_by_id = linkedTenantId;
+      }
+    }
 
     await prisma.unitReadiness.upsert({
       where: { unitId: oldUnit.id },
