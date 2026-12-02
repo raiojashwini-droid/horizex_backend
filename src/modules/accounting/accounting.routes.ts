@@ -13,9 +13,21 @@ import {
   updateBankAccount,
   deleteBankAccount,
   getAccountTransactions,
+  createBankTransaction,
+  transferBetweenAccounts,
+  reconcileBankAccount,
+  getBankReconciliations,
+  getAccountReport,
 } from './accounting.controller';
 import { validateRequest } from '../../middlewares/validate.middleware';
-import { recordPaymentSchema, createBankAccountSchema, updateBankAccountSchema } from './accounting.schema';
+import {
+  recordPaymentSchema,
+  createBankAccountSchema,
+  updateBankAccountSchema,
+  createBankTransactionSchema,
+  transferBetweenAccountsSchema,
+  reconcileBankAccountSchema,
+} from './accounting.schema';
 import { authenticate } from '../../middlewares/auth.middleware';
 import { authorizeRoles } from '../../middlewares/rbac.middleware';
 
@@ -117,6 +129,39 @@ router.delete(
   '/accounts/:id',
   authorizeRoles('SUPER_ADMIN', 'COMPANY_ADMIN', 'ACCOUNTANT'),
   deleteBankAccount
+);
+
+router.post(
+  '/transactions',
+  authorizeRoles('SUPER_ADMIN', 'COMPANY_ADMIN', 'ACCOUNTANT'),
+  validateRequest(createBankTransactionSchema),
+  createBankTransaction
+);
+
+router.post(
+  '/transfers',
+  authorizeRoles('SUPER_ADMIN', 'COMPANY_ADMIN', 'ACCOUNTANT'),
+  validateRequest(transferBetweenAccountsSchema),
+  transferBetweenAccounts
+);
+
+router.post(
+  '/accounts/:id/reconcile',
+  authorizeRoles('SUPER_ADMIN', 'COMPANY_ADMIN', 'ACCOUNTANT'),
+  validateRequest(reconcileBankAccountSchema),
+  reconcileBankAccount
+);
+
+router.get(
+  '/accounts/:id/reconciliations',
+  authorizeRoles('SUPER_ADMIN', 'COMPANY_ADMIN', 'ACCOUNTANT'),
+  getBankReconciliations
+);
+
+router.get(
+  '/accounts/:id/report',
+  authorizeRoles('SUPER_ADMIN', 'COMPANY_ADMIN', 'ACCOUNTANT'),
+  getAccountReport
 );
 
 export default router;

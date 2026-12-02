@@ -1,3 +1,4 @@
+import crypto from 'crypto';
 import { prisma } from '../../config/db';
 import { AppError } from '../../middlewares/errorHandler';
 import { createAuditLog } from '../../utils/auditLogger.util';
@@ -725,6 +726,11 @@ export class AccountingService {
       unitNumber?: string;
       invoiceNumber?: string;
       invoiceMonth?: string;
+      isReconciled?: boolean;
+      source?: string;
+      txType?: string;
+      transferGroupId?: string | null;
+      counterpartyAccountId?: string | null;
     }> = [];
 
     // Map payments -> Credits (Inflows)
@@ -757,6 +763,38 @@ export class AccountingService {
         unitNumber: unitNum,
         invoiceNumber,
         invoiceMonth,
+        isReconciled: Boolean((p as any).isReconciled),
+        source: 'PAYMENT',
+      });
+    });
+
+    // Fetch BankTransaction records (Deposits, Withdrawals, Expenses, Transfers, Adjustments)
+    const bankTxWhere: any = { bankAccountId: account.id };
+    if (filters?.startDate || filters?.endDate) {
+      bankTxWhere.transactionDate = {};
+      if (filters.startDate) bankTxWhere.transactionDate.gte = new Date(filters.startDate);
+      if (filters.endDate) bankTxWhere.transactionDate.lte = new Date(filters.endDate);
+    }
+    const bankTxs = await prisma.bankTransaction.findMany({
+      where: bankTxWhere,
+      orderBy: { transactionDate: 'desc' },
+    });
+
+    bankTxs.forEach((btx) => {
+      const isCredit = btx.type === 'DEPOSIT' || btx.type === 'TRANSFER_IN' || btx.type === 'ADJUSTMENT';
+      transactions.push({
+        id: btx.id,
+        date: btx.transactionDate.toISOString().split('T')[0],
+        description: btx.description,
+        reference: btx.referenceId || `TX-${btx.id.slice(0, 8).toUpperCase()}`,
+        category: btx.category || btx.type,
+        type: isCredit ? 'CREDIT' : 'DEBIT',
+        txType: btx.type,
+        amount: Number(btx.amount || 0),
+        transferGroupId: btx.transferGroupId || null,
+        counterpartyAccountId: btx.counterpartyAccountId || null,
+        isReconciled: Boolean(btx.isReconciled),
+        source: 'BANK_TX',
       });
     });
 
@@ -844,6 +882,270 @@ export class AccountingService {
         totalCredits: Math.round(totalCredits * 100) / 100,
         totalDebits: Math.round(totalDebits * 100) / 100,
         netFlow: Math.round((totalCredits - totalDebits) * 100) / 100,
+      },
+    };
+  }
+
+  /**
+   * Record a manual bank transaction (Deposit, Withdrawal, Expense, Adjustment)
+   * Atomically updates BankAccount.balance and writes BankTransaction + AuditLog.
+   */
+  static async createBankTransaction(
+    data: {
+      bankAccountId: string;
+      type: 'DEPOSIT' | 'WITHDRAWAL' | 'EXPENSE' | 'ADJUSTMENT';
+      amount: number;
+      category?: string;
+      description: string;
+      referenceId?: string;
+      transactionDate?: string;
+    },
+    actorUserId?: string
+  ) {
+    const account = await prisma.bankAccount.findFirst({
+      where: { id: data.bankAccountId, isActive: true },
+    });
+    if (!account) {
+      throw new AppError('Bank account not found', 404, 'ACCOUNT_NOT_FOUND');
+    }
+
+    const isCredit = data.type === 'DEPOSIT' || data.type === 'ADJUSTMENT';
+    const txDate = data.transactionDate ? new Date(data.transactionDate) : new Date();
+
+    const result = await prisma.$transaction(async (tx) => {
+      const bankTx = await tx.bankTransaction.create({
+        data: {
+          bankAccountId: account.id,
+          type: data.type,
+          amount: data.amount,
+          category: data.category || data.type,
+          description: data.description,
+          referenceId: data.referenceId,
+          transactionDate: txDate,
+          createdById: actorUserId,
+        },
+      });
+
+      const updatedAccount = await tx.bankAccount.update({
+        where: { id: account.id },
+        data: {
+          balance: isCredit ? { increment: data.amount } : { decrement: data.amount },
+        },
+      });
+
+      return { transaction: bankTx, account: updatedAccount };
+    });
+
+    await createAuditLog({
+      userId: actorUserId,
+      action: 'CREATE_BANK_TRANSACTION',
+      entityType: 'BankTransaction',
+      entityId: result.transaction.id,
+      newData: result.transaction,
+    });
+
+    return result;
+  }
+
+  /**
+   * Transfer funds atomically between two active BankAccounts.
+   * Creates paired TRANSFER_OUT and TRANSFER_IN entries linked by transferGroupId.
+   */
+  static async transferBetweenAccounts(
+    data: {
+      fromAccountId: string;
+      toAccountId: string;
+      amount: number;
+      description?: string;
+      referenceId?: string;
+      transferDate?: string;
+    },
+    actorUserId?: string
+  ) {
+    if (data.fromAccountId === data.toAccountId) {
+      throw new AppError('Source and destination accounts must be different', 400, 'SAME_ACCOUNT_TRANSFER');
+    }
+
+    const [fromAcc, toAcc] = await Promise.all([
+      prisma.bankAccount.findFirst({ where: { id: data.fromAccountId, isActive: true } }),
+      prisma.bankAccount.findFirst({ where: { id: data.toAccountId, isActive: true } }),
+    ]);
+
+    if (!fromAcc) {
+      throw new AppError('Source bank account not found', 404, 'SOURCE_ACCOUNT_NOT_FOUND');
+    }
+    if (!toAcc) {
+      throw new AppError('Destination bank account not found', 404, 'DEST_ACCOUNT_NOT_FOUND');
+    }
+
+    const transferGroupId = crypto.randomUUID();
+    const txDate = data.transferDate ? new Date(data.transferDate) : new Date();
+    const ref = data.referenceId || `TRF-${transferGroupId.slice(0, 8).toUpperCase()}`;
+    const descBase = data.description?.trim() || 'Internal Account Transfer';
+
+    const result = await prisma.$transaction(async (tx) => {
+      const outTx = await tx.bankTransaction.create({
+        data: {
+          bankAccountId: fromAcc.id,
+          type: 'TRANSFER_OUT',
+          amount: data.amount,
+          category: 'Internal Transfer',
+          description: `${descBase} -> ${toAcc.accountName}`,
+          referenceId: ref,
+          transferGroupId,
+          counterpartyAccountId: toAcc.id,
+          transactionDate: txDate,
+          createdById: actorUserId,
+        },
+      });
+
+      const inTx = await tx.bankTransaction.create({
+        data: {
+          bankAccountId: toAcc.id,
+          type: 'TRANSFER_IN',
+          amount: data.amount,
+          category: 'Internal Transfer',
+          description: `${descBase} <- ${fromAcc.accountName}`,
+          referenceId: ref,
+          transferGroupId,
+          counterpartyAccountId: fromAcc.id,
+          transactionDate: txDate,
+          createdById: actorUserId,
+        },
+      });
+
+      const updatedFrom = await tx.bankAccount.update({
+        where: { id: fromAcc.id },
+        data: { balance: { decrement: data.amount } },
+      });
+
+      const updatedTo = await tx.bankAccount.update({
+        where: { id: toAcc.id },
+        data: { balance: { increment: data.amount } },
+      });
+
+      return {
+        transferGroupId,
+        fromAccount: updatedFrom,
+        toAccount: updatedTo,
+        outTransaction: outTx,
+        inTransaction: inTx,
+      };
+    });
+
+    await createAuditLog({
+      userId: actorUserId,
+      action: 'BANK_ACCOUNT_TRANSFER',
+      entityType: 'BankTransaction',
+      entityId: transferGroupId,
+      newData: {
+        fromAccountId: fromAcc.id,
+        toAccountId: toAcc.id,
+        amount: data.amount,
+        referenceId: ref,
+      },
+    });
+
+    return result;
+  }
+
+  /**
+   * Reconcile a bank account against a bank statement and mark cleared items.
+   */
+  static async reconcileBankAccount(
+    accountId: string,
+    data: {
+      statementDate: string;
+      statementBalance: number;
+      clearedBalance: number;
+      transactionIds: string[];
+      notes?: string;
+    },
+    actorUserId?: string
+  ) {
+    const account = await prisma.bankAccount.findFirst({
+      where: { id: accountId, isActive: true },
+    });
+    if (!account) {
+      throw new AppError('Bank account not found', 404, 'ACCOUNT_NOT_FOUND');
+    }
+
+    const difference = Math.round((data.statementBalance - data.clearedBalance) * 100) / 100;
+    const txIds = Array.isArray(data.transactionIds) ? data.transactionIds : [];
+
+    const reconciliation = await prisma.$transaction(async (tx) => {
+      const rec = await tx.bankReconciliation.create({
+        data: {
+          bankAccountId: account.id,
+          statementDate: new Date(data.statementDate),
+          statementBalance: data.statementBalance,
+          clearedBalance: data.clearedBalance,
+          difference,
+          reconciledCount: txIds.length,
+          status: Math.abs(difference) < 0.01 ? 'COMPLETED' : 'DISCREPANCY',
+          notes: data.notes,
+          reconciledById: actorUserId,
+        },
+      });
+
+      if (txIds.length > 0) {
+        await tx.bankTransaction.updateMany({
+          where: { id: { in: txIds }, bankAccountId: account.id },
+          data: { isReconciled: true, reconciliationId: rec.id },
+        });
+
+        await tx.payment.updateMany({
+          where: { id: { in: txIds }, bankAccountId: account.id },
+          data: { isReconciled: true, reconciliationId: rec.id },
+        });
+      }
+
+      return rec;
+    });
+
+    await createAuditLog({
+      userId: actorUserId,
+      action: 'RECONCILE_BANK_ACCOUNT',
+      entityType: 'BankReconciliation',
+      entityId: reconciliation.id,
+      newData: reconciliation,
+    });
+
+    return reconciliation;
+  }
+
+  static async getBankReconciliations(accountId: string) {
+    return prisma.bankReconciliation.findMany({
+      where: { bankAccountId: accountId },
+      orderBy: { statementDate: 'desc' },
+    });
+  }
+
+  /**
+   * Generate per-account financial & reconciliation report.
+   */
+  static async getAccountReport(
+    accountId: string,
+    filters?: { startDate?: string; endDate?: string }
+  ) {
+    const ledger = await this.getAccountTransactions(accountId, filters);
+    const reconciliations = await this.getBankReconciliations(accountId);
+
+    const reconciledCount = ledger.transactions.filter((t: any) => t.isReconciled).length;
+    const unreconciledCount = ledger.transactions.length - reconciledCount;
+
+    return {
+      ...ledger,
+      reconciliations,
+      reportMeta: {
+        generatedAt: new Date().toISOString(),
+        startDate: filters?.startDate || null,
+        endDate: filters?.endDate || null,
+        totalTransactions: ledger.transactions.length,
+        reconciledCount,
+        unreconciledCount,
+        lastReconciledDate: reconciliations[0]?.statementDate || null,
+        lastReconciledBalance: reconciliations[0] ? Number(reconciliations[0].statementBalance) : null,
       },
     };
   }

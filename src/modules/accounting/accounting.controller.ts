@@ -177,4 +177,55 @@ export const getAccountTransactions = async (req: Request, res: Response, next: 
   }
 };
 
+export const createBankTransaction = async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const result = await AccountingService.createBankTransaction(req.body, req.user?.userId);
+    return sendSuccess(res, result, 201);
+  } catch (err) {
+    return next(err);
+  }
+};
+
+export const transferBetweenAccounts = async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const result = await AccountingService.transferBetweenAccounts(req.body, req.user?.userId);
+    return sendSuccess(res, result, 201);
+  } catch (err) {
+    return next(err);
+  }
+};
+
+export const reconcileBankAccount = async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const result = await AccountingService.reconcileBankAccount(
+      req.params.id,
+      req.body,
+      req.user?.userId
+    );
+    return sendSuccess(res, result, 201);
+  } catch (err) {
+    return next(err);
+  }
+};
+
+export const getBankReconciliations = async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const data = await AccountingService.getBankReconciliations(req.params.id);
+    return sendSuccess(res, data, 200);
+  } catch (err) {
+    return next(err);
+  }
+};
+
+export const getAccountReport = async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const startDate = (req.query.startDate as string) || undefined;
+    const endDate = (req.query.endDate as string) || undefined;
+    const data = await AccountingService.getAccountReport(req.params.id, { startDate, endDate });
+    return sendSuccess(res, data, 200);
+  } catch (err) {
+    return next(err);
+  }
+};
+
 

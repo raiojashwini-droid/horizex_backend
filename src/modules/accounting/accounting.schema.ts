@@ -46,3 +46,36 @@ export const updateBankAccountSchema = z.object({
   }),
 });
 
+export const createBankTransactionSchema = z.object({
+  body: z.object({
+    bankAccountId: z.string().uuid('Valid bank account ID is required'),
+    type: z.enum(['DEPOSIT', 'WITHDRAWAL', 'EXPENSE', 'ADJUSTMENT']),
+    amount: z.number().positive('Amount must be greater than 0'),
+    category: z.string().optional(),
+    description: z.string().min(1, 'Description is required'),
+    referenceId: z.string().optional(),
+    transactionDate: z.string().optional(),
+  }),
+});
+
+export const transferBetweenAccountsSchema = z.object({
+  body: z.object({
+    fromAccountId: z.string().uuid('Valid source account ID is required'),
+    toAccountId: z.string().uuid('Valid destination account ID is required'),
+    amount: z.number().positive('Transfer amount must be greater than 0'),
+    description: z.string().optional().default('Internal Account Transfer'),
+    referenceId: z.string().optional(),
+    transferDate: z.string().optional(),
+  }),
+});
+
+export const reconcileBankAccountSchema = z.object({
+  body: z.object({
+    statementDate: z.string().min(1, 'Statement date is required'),
+    statementBalance: z.number(),
+    clearedBalance: z.number(),
+    transactionIds: z.array(z.string()).default([]),
+    notes: z.string().optional(),
+  }),
+});
+
