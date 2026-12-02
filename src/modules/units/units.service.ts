@@ -583,12 +583,18 @@ export class UnitsService {
       });
     }
 
-    // Increment property totalUnits count
+    // Keep property totalUnits at least equal to actual active units count (without inflating planned capacity)
     try {
-      await prisma.property.update({
-        where: { id: data.propertyId },
-        data: { totalUnits: { increment: 1 } },
-      });
+      const [prop, activeUnitCount] = await Promise.all([
+        prisma.property.findUnique({ where: { id: data.propertyId }, select: { totalUnits: true } }),
+        prisma.unit.count({ where: { propertyId: data.propertyId, isActive: true } }),
+      ]);
+      if (prop && activeUnitCount > (prop.totalUnits || 0)) {
+        await prisma.property.update({
+          where: { id: data.propertyId },
+          data: { totalUnits: activeUnitCount },
+        });
+      }
     } catch (e) {}
 
     // Ensure reserved prospect is also created/linked in Tenant Directory
@@ -842,15 +848,7 @@ export class UnitsService {
       data: { status: 'TERMINATED', isActive: false },
     });
 
-    // 2. Decrement property totalUnits
-    try {
-      await prisma.property.update({
-        where: { id: unit.propertyId },
-        data: { totalUnits: { decrement: 1 } },
-      });
-    } catch (e) {}
-
-    // 3. Delete or soft delete unit
+    // 2. Delete or soft delete unit (keep property planned totalUnits intact)
     let deleted;
     try {
       deleted = await prisma.unit.delete({
