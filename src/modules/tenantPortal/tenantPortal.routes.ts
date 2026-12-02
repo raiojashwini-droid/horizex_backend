@@ -480,6 +480,17 @@ router.post('/pay', async (req: Request, res: Response) => {
       where: {
         id: invoiceId,
         tenantId: tenant.id // Enforce tenant isolation
+      },
+      include: {
+        lease: {
+          include: {
+            unit: {
+              include: {
+                property: { select: { companyId: true } }
+              }
+            }
+          }
+        }
       }
     });
 
@@ -488,11 +499,27 @@ router.post('/pay', async (req: Request, res: Response) => {
     }
 
     const payAmount = Number(amount || invoice.amountDue);
+    const targetCompanyId = invoice.lease?.unit?.property?.companyId || tenant.companyId;
 
-    // Ensure a BankAccount exists for recording receipt
-    let bankAccount = await prisma.bankAccount.findFirst();
+    // Ensure a BankAccount exists for recording receipt (prefer matching company)
+    let bankAccount = targetCompanyId
+      ? await prisma.bankAccount.findFirst({
+          where: { companyId: targetCompanyId, isActive: true },
+          orderBy: { createdAt: 'asc' },
+        })
+      : null;
+
     if (!bankAccount) {
-      const company = await prisma.company.findFirst();
+      bankAccount = await prisma.bankAccount.findFirst({
+        where: { isActive: true },
+        orderBy: { createdAt: 'asc' },
+      });
+    }
+
+    if (!bankAccount) {
+      const company = targetCompanyId
+        ? await prisma.company.findUnique({ where: { id: targetCompanyId } })
+        : await prisma.company.findFirst();
       if (company) {
         bankAccount = await prisma.bankAccount.create({
           data: {
@@ -510,29 +537,39 @@ router.post('/pay', async (req: Request, res: Response) => {
       return res.status(400).json({ message: 'No operating bank account found to process payment' });
     }
 
-    // Record payment
-    const payment = await prisma.payment.create({
-      data: {
-        invoiceId: invoice.id,
-        tenantId: tenant.id,
-        bankAccountId: bankAccount.id,
-        amount: payAmount,
-        paymentMethod: paymentMethod?.toUpperCase() === 'INTERAC' ? 'INTERAC_E_TRANSFER' : (paymentMethod?.toUpperCase() === 'BANK' ? 'BANK_TRANSFER' : 'CREDIT_CARD'),
-        status: 'COMPLETED',
-        referenceId: `PAY-${Date.now().toString().slice(-6)}`,
-      }
-    });
-
-    // Update invoice status
     const newPaid = Number(invoice.amountPaid) + payAmount;
     const isFullyPaid = newPaid >= Number(invoice.amountDue);
 
-    await prisma.invoice.update({
-      where: { id: invoice.id },
-      data: {
-        amountPaid: newPaid,
-        status: isFullyPaid ? 'PAID' : 'PARTIALLY_PAID'
-      }
+    // Record payment, update invoice, and increment bank account balance atomically
+    const payment = await prisma.$transaction(async (tx) => {
+      const createdPayment = await tx.payment.create({
+        data: {
+          invoiceId: invoice.id,
+          tenantId: tenant.id,
+          bankAccountId: bankAccount!.id,
+          amount: payAmount,
+          paymentMethod: paymentMethod?.toUpperCase() === 'INTERAC' ? 'INTERAC_E_TRANSFER' : (paymentMethod?.toUpperCase() === 'BANK' ? 'BANK_TRANSFER' : 'CREDIT_CARD'),
+          status: 'COMPLETED',
+          referenceId: `PAY-${Date.now().toString().slice(-6)}`,
+        }
+      });
+
+      await tx.invoice.update({
+        where: { id: invoice.id },
+        data: {
+          amountPaid: newPaid,
+          status: isFullyPaid ? 'PAID' : 'PARTIALLY_PAID'
+        }
+      });
+
+      await tx.bankAccount.update({
+        where: { id: bankAccount!.id },
+        data: {
+          balance: { increment: payAmount }
+        }
+      });
+
+      return createdPayment;
     });
 
     return res.json({
