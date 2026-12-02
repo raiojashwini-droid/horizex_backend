@@ -675,40 +675,74 @@ export class PayrollService {
         createdRuns.push({ ...runRecord, noteId: note.id });
       }
     } else {
-      // Fallback: generate default set of employees for company
-      const employeesToRun = [
-        { id: 4, name: 'Sarah Smith', no: 'EMP-APEX-2026-00004', dept: 'Operations', salary: 4500 },
-        { id: 5, name: 'Mike Johnson', no: 'EMP-APEX-2026-00005', dept: 'Maintenance', salary: 4200 },
-        { id: 6, name: 'Sarah Jenkins', no: 'EMP-APEX-2026-00006', dept: 'Sales & Leasing', salary: 4800 },
-      ];
+      // Query real active employees from PostgreSQL (never hardcoded mock staff)
+      const hasCompany = Boolean(companyId && companyId !== 'all' && companyId !== 'null');
+      const users = await prisma.user.findMany({
+        where: {
+          staffProfile: { isNot: null },
+          ...(hasCompany ? { companyId: String(companyId) } : {}),
+        },
+        include: {
+          staffProfile: true,
+          company: { select: { id: true, name: true } },
+        },
+      });
+
+      if (users.length === 0) {
+        throw new AppError('No active employees found for payroll generation', 400, 'NO_EMPLOYEES');
+      }
+
+      const metaNotes = await prisma.note.findMany({
+        where: {
+          targetType: 'EMPLOYEE_META',
+          targetId: { in: users.map((u) => u.id) },
+        },
+      });
+      const metaMap = new Map<string, any>();
+      metaNotes.forEach((n) => {
+        try {
+          metaMap.set(n.targetId, JSON.parse(n.content));
+        } catch {}
+      });
 
       const runCount = await prisma.note.count({ where: { targetType: 'PAYROLL_RUN' } });
       const seqStr = String(runCount + 1).padStart(3, '0');
       const payrollNo = `PAY-APEX-2026-${seqStr}`;
 
-      for (const emp of employeesToRun) {
-        const runId = `pay-${Date.now()}-${emp.id}`;
-        const allowances = parseFloat((emp.salary * 0.1).toFixed(2));
-        const deductions = 200;
-        const tax = parseFloat((emp.salary * 0.12).toFixed(2));
-        const netSalary = parseFloat((emp.salary + allowances - deductions - tax).toFixed(2));
+      for (let i = 0; i < users.length; i++) {
+        const u = users[i];
+        const meta = metaMap.get(u.id) || {};
+        if (meta.status === 'Inactive' || meta.status === 'INACTIVE') continue;
+
+        const fullName = `${u.firstName || ''} ${u.lastName || ''}`.trim() || u.email;
+        const empNo = meta.employeeNo || `EMP-APEX-2026-${u.id.slice(0, 5).toUpperCase()}`;
+        const dept = meta.department || u.staffProfile?.department || 'Operations';
+        const basicSalary = meta.salary !== undefined
+          ? Number(meta.salary)
+          : (u.staffProfile?.hourlyRate ? Number(u.staffProfile.hourlyRate) * 160 : 0);
+
+        const runId = `pay-${Date.now()}-${u.id.slice(0, 6)}`;
+        const allowances = parseFloat((basicSalary * 0.1).toFixed(2));
+        const deductions = 0;
+        const tax = parseFloat((basicSalary * 0.12).toFixed(2));
+        const netSalary = parseFloat((basicSalary + allowances - deductions - tax).toFixed(2));
 
         const runRecord = {
           id: runId,
           payrollNo,
-          payslipNo: `PS-APEX-2026-${String(runCount + 1).padStart(4, '0')}`,
-          employeeId: emp.id,
-          employeeName: emp.name,
-          employeeNo: emp.no,
-          department: emp.dept,
-          companyId: isNaN(Number(companyId)) ? String(companyId) : Number(companyId),
-          buildingId: 1,
-          buildingName: 'Apex Corporate Plaza',
+          payslipNo: `PS-APEX-2026-${String(runCount + i + 1).padStart(4, '0')}`,
+          employeeId: u.id,
+          employeeName: fullName,
+          employeeNo: empNo,
+          department: dept,
+          companyId: u.companyId || meta.companyId || '',
+          buildingId: meta.buildingId || '',
+          buildingName: meta.buildingName || u.company?.name || '-',
           payrollMonth: payrollMonth || new Date().toISOString().substring(0, 7),
-          periodStart: periodStart || '2026-08-01',
-          periodEnd: periodEnd || '2026-08-31',
+          periodStart: periodStart || new Date(new Date().getFullYear(), new Date().getMonth(), 1).toISOString().split('T')[0],
+          periodEnd: periodEnd || new Date(new Date().getFullYear(), new Date().getMonth() + 1, 0).toISOString().split('T')[0],
           cycle: 'Monthly',
-          basicSalary: emp.salary,
+          basicSalary,
           allowances,
           bonus: 0,
           overtimePay: 0,
@@ -729,7 +763,7 @@ export class PayrollService {
             authorId: adminId,
             targetType: 'PAYROLL_RUN',
             targetId: String(runId),
-            title: `${payrollNo} - ${emp.name}`,
+            title: `${payrollNo} - ${fullName}`,
             content: JSON.stringify(runRecord),
           },
         });
