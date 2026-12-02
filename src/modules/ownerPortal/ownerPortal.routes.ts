@@ -761,18 +761,20 @@ router.get('/properties', async (req: Request, res: Response) => {
           include: {
             leases: {
               where: { status: 'ACTIVE', isActive: true },
-              include: { tenant: true },
+              include: {
+                tenant: true,
+                invoices: {
+                  where: {
+                    status: { not: 'PAID' },
+                  },
+                  orderBy: { dueDate: 'asc' },
+                },
+              },
             },
           },
         },
       },
     });
-
-    const nextPaymentDateStr = (() => {
-      const d = new Date();
-      d.setMonth(d.getMonth() + 1);
-      return `${d.toLocaleString('default', { month: 'short' })} 1, ${d.getFullYear()}`;
-    })();
 
     const mapped = properties.map((p) => {
       const totalUnits = p.units.length;
@@ -784,10 +786,23 @@ router.get('/properties', async (req: Request, res: Response) => {
       let monthlyRevenue = 0;
       let occupiedBedrooms = 0;
       let vacantBedrooms = 0;
+      let earliestDueDate: Date | null = null;
 
       p.units.forEach((u) => {
         const beds = Number(u.bedrooms || 1);
         const isBedroomWise = u.rentalMode === 'BEDROOM_WISE' || u.leases.some((l) => l.leaseType === 'Bedroom Lease' || !!l.bedroomId);
+
+        u.leases.forEach((l) => {
+          l.invoices.forEach((inv) => {
+            const remaining = Math.max(0, Number(inv.amountDue || 0) - Number(inv.amountPaid || 0));
+            if (remaining > 0 && inv.dueDate) {
+              const d = new Date(inv.dueDate);
+              if (!earliestDueDate || d < earliestDueDate) {
+                earliestDueDate = d;
+              }
+            }
+          });
+        });
 
         if (isBedroomWise) {
           const occBeds = Math.min(u.leases.length, beds);
@@ -809,6 +824,9 @@ router.get('/properties', async (req: Request, res: Response) => {
       });
 
       const projectedAnnual = monthlyRevenue * 12;
+      const nextPaymentDateStr = earliestDueDate
+        ? (earliestDueDate as Date).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })
+        : null;
 
       return {
         id: p.id,
