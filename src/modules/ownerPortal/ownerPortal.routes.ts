@@ -875,14 +875,6 @@ router.get('/reports', async (req: Request, res: Response) => {
             lastGenerated: new Date().toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }),
             data: [],
           },
-          {
-            id: 'tax_statement',
-            type: 'tax_statement',
-            title: 'Fiscal Tax & Assessment Summary',
-            description: 'Certified financial statements tailored for annual revenue service filing and property tax assessments.',
-            lastGenerated: new Date().toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }),
-            data: [],
-          },
         ],
         stats: {
           totalRevenue: 0,
@@ -1005,14 +997,6 @@ router.get('/reports', async (req: Request, res: Response) => {
         description: 'Detailed unit-by-unit occupancy census, average lease duration, and turnover pipeline overview.',
         lastGenerated: new Date().toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }),
         data: occupancyData,
-      },
-      {
-        id: 'tax_statement',
-        type: 'tax_statement',
-        title: 'Fiscal Tax & Assessment Summary',
-        description: 'Certified financial statements tailored for annual revenue service filing and property tax assessments.',
-        lastGenerated: new Date().toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }),
-        data: annualData,
       },
     ];
 
