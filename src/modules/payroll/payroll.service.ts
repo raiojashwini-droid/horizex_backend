@@ -213,60 +213,8 @@ export class PayrollService {
   // LEAVES
   // -------------------------------------------------------------
   private static async ensureDefaultLeaves() {
-    try {
-      const existing = await prisma.note.count({
-        where: { targetType: 'PAYROLL_LEAVE' },
-      });
-      if (existing > 0) return;
-
-      const defaults = [
-        {
-          id: 1,
-          employeeId: 4,
-          employeeName: 'Sarah Smith',
-          employeeNo: 'EMP-APEX-2026-00004',
-          department: 'Operations',
-          companyId: 1,
-          leaveType: 'Sick',
-          startDate: '2026-06-15',
-          endDate: '2026-06-15',
-          reason: 'Medical checkup',
-          status: 'Approved',
-          createdAt: '2026-06-14T09:00:00Z',
-          updatedAt: '2026-06-14T11:00:00Z',
-        },
-        {
-          id: 2,
-          employeeId: 5,
-          employeeName: 'Mike Johnson',
-          employeeNo: 'EMP-APEX-2026-00005',
-          department: 'Maintenance',
-          companyId: 1,
-          leaveType: 'Annual',
-          startDate: '2026-07-10',
-          endDate: '2026-07-15',
-          reason: 'Family summer vacation',
-          status: 'Pending',
-          createdAt: '2026-06-25T10:00:00Z',
-          updatedAt: '2026-06-25T10:00:00Z',
-        },
-      ];
-
-      const adminId = await PayrollService.getSystemAdminId();
-      for (const lv of defaults) {
-        await prisma.note.create({
-          data: {
-            authorId: adminId,
-            targetType: 'PAYROLL_LEAVE',
-            targetId: String(lv.id),
-            title: `${lv.leaveType} - ${lv.employeeName}`,
-            content: JSON.stringify(lv),
-          },
-        });
-      }
-    } catch (err) {
-      console.warn('Could not auto-seed default leaves:', err);
-    }
+    // Disabled auto-seeding of dummy leaves; empty DB returns empty list
+    return;
   }
 
   static async listLeaves(filters: any = {}) {
@@ -405,64 +353,8 @@ export class PayrollService {
   // OVERTIME
   // -------------------------------------------------------------
   private static async ensureDefaultOvertime() {
-    try {
-      const existing = await prisma.note.count({
-        where: { targetType: 'PAYROLL_OVERTIME' },
-      });
-      if (existing > 0) return;
-
-      const defaults = [
-        {
-          id: 1,
-          employeeId: 4,
-          employeeName: 'Sarah Smith',
-          employeeNo: 'EMP-APEX-2026-00004',
-          department: 'Operations',
-          companyId: 1,
-          date: '2026-06-28',
-          hours: 2,
-          hourlyWage: 28.13,
-          overtimeRate: 42.19,
-          cost: 84.38,
-          status: 'Approved',
-          paidStatus: 'Unpaid',
-          createdAt: '2026-06-28T17:30:00Z',
-          updatedAt: '2026-06-28T18:00:00Z',
-        },
-        {
-          id: 2,
-          employeeId: 5,
-          employeeName: 'Mike Johnson',
-          employeeNo: 'EMP-APEX-2026-00005',
-          department: 'Maintenance',
-          companyId: 1,
-          date: '2026-06-29',
-          hours: 1.5,
-          hourlyWage: 26.25,
-          overtimeRate: 39.38,
-          cost: 59.07,
-          status: 'Pending',
-          paidStatus: 'Unpaid',
-          createdAt: '2026-06-29T18:15:00Z',
-          updatedAt: '2026-06-29T18:15:00Z',
-        },
-      ];
-
-      const adminId = await PayrollService.getSystemAdminId();
-      for (const ot of defaults) {
-        await prisma.note.create({
-          data: {
-            authorId: adminId,
-            targetType: 'PAYROLL_OVERTIME',
-            targetId: String(ot.id),
-            title: `${ot.employeeName} - ${ot.hours} hrs`,
-            content: JSON.stringify(ot),
-          },
-        });
-      }
-    } catch (err) {
-      console.warn('Could not auto-seed default overtime:', err);
-    }
+    // Disabled auto-seeding of dummy overtime; empty DB returns empty list
+    return;
   }
 
   static async listOvertime(filters: any = {}) {
@@ -608,132 +500,8 @@ export class PayrollService {
   // PAYROLL RUNS
   // -------------------------------------------------------------
   private static async ensureDefaultPayrollRuns() {
-    try {
-      const existing = await prisma.note.count({
-        where: { targetType: 'PAYROLL_RUN' },
-      });
-      if (existing > 0) return;
-
-      const adminId = await PayrollService.getSystemAdminId();
-      const defaults = [
-        {
-          id: 'pay-2026-003',
-          payrollNo: 'PAY-APEX-2026-003',
-          payslipNo: 'PS-APEX-2026-0003',
-          employeeId: 4,
-          employeeName: 'Sarah Smith',
-          employeeNo: 'EMP-APEX-2026-00004',
-          department: 'Operations',
-          companyId: 1,
-          buildingId: 1,
-          buildingName: 'Apex Corporate Plaza',
-          payrollMonth: '2026-07',
-          periodStart: '2026-07-01',
-          periodEnd: '2026-07-31',
-          cycle: 'Monthly',
-          basicSalary: 4500,
-          allowances: 450,
-          bonus: 500,
-          overtimePay: 0,
-          deductions: 200,
-          tax: 540,
-          netSalary: 4710,
-          status: 'Pending Approval',
-          createdAt: '2026-07-31T17:00:00Z',
-          createdBy: 'Admin User',
-          updatedAt: '2026-07-31T17:00:00Z',
-          updatedBy: 'Admin User',
-          generatedBy: 'Admin User',
-          generatedAt: '2026-07-31T17:00:00Z',
-          approvedBy: null,
-          approvedAt: null,
-          paidBy: null,
-          paidAt: null,
-        },
-        {
-          id: 'pay-2026-002',
-          payrollNo: 'PAY-APEX-2026-002',
-          payslipNo: 'PS-APEX-2026-0002',
-          employeeId: 5,
-          employeeName: 'Mike Johnson',
-          employeeNo: 'EMP-APEX-2026-00005',
-          department: 'Maintenance',
-          companyId: 1,
-          buildingId: 1,
-          buildingName: 'Apex Corporate Plaza',
-          payrollMonth: '2026-06',
-          periodStart: '2026-06-01',
-          periodEnd: '2026-06-30',
-          cycle: 'Monthly',
-          basicSalary: 3800,
-          allowances: 380,
-          bonus: 200,
-          overtimePay: 0,
-          deductions: 150,
-          tax: 456,
-          netSalary: 3774,
-          status: 'Paid',
-          createdAt: '2026-06-30T17:00:00Z',
-          createdBy: 'Admin User',
-          updatedAt: '2026-07-02T10:00:00Z',
-          updatedBy: 'Admin User',
-          generatedBy: 'Admin User',
-          generatedAt: '2026-06-30T17:00:00Z',
-          approvedBy: 'Admin User',
-          approvedAt: '2026-07-01T09:00:00Z',
-          paidBy: 'Admin User',
-          paidAt: '2026-07-02T10:00:00Z',
-        },
-        {
-          id: 'pay-2026-001',
-          payrollNo: 'PAY-APEX-2026-001',
-          payslipNo: 'PS-APEX-2026-0001',
-          employeeId: 4,
-          employeeName: 'Sarah Smith',
-          employeeNo: 'EMP-APEX-2026-00004',
-          department: 'Operations',
-          companyId: 1,
-          buildingId: 1,
-          buildingName: 'Apex Corporate Plaza',
-          payrollMonth: '2026-06',
-          periodStart: '2026-06-01',
-          periodEnd: '2026-06-30',
-          cycle: 'Monthly',
-          basicSalary: 4500,
-          allowances: 450,
-          bonus: 0,
-          overtimePay: 320,
-          deductions: 200,
-          tax: 540,
-          netSalary: 4530,
-          status: 'Paid',
-          createdAt: '2026-06-30T16:00:00Z',
-          createdBy: 'Admin User',
-          updatedAt: '2026-07-02T10:00:00Z',
-          updatedBy: 'Admin User',
-          generatedBy: 'Admin User',
-          generatedAt: '2026-06-30T16:00:00Z',
-          approvedBy: 'Admin User',
-          approvedAt: '2026-07-01T09:00:00Z',
-          paidBy: 'Admin User',
-          paidAt: '2026-07-02T10:00:00Z',
-        },
-      ];
-
-      for (const run of defaults) {
-        await prisma.note.create({
-          data: {
-            authorId: adminId,
-            targetType: 'PAYROLL_RUN',
-            targetId: String(run.id),
-            title: `${run.payrollNo} - ${run.employeeName} (${run.payrollMonth})`,
-            content: JSON.stringify(run),
-          },
-        });
-      }
-    } catch (err) {
-      console.warn('Could not auto-seed default payroll runs:', err);
-    }
+    // Disabled auto-seeding of dummy payroll runs; empty DB returns empty list
+    return;
   }
 
   static async listPayrollRuns(filters: any = {}) {
