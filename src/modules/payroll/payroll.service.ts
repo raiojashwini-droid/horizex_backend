@@ -724,21 +724,21 @@ export class PayrollService {
       const clockLogs = staffIds.length > 0
         ? await prisma.clockLog.findMany({
             where: {
-              staffProfileId: { in: staffIds },
+              staffId: { in: staffIds },
               clockIn: { gte: monthStart, lte: monthEnd },
             },
-            select: { staffProfileId: true, clockIn: true },
+            select: { staffId: true, clockIn: true },
           })
         : [];
 
       const presentDaysByStaff = new Map<string, Set<string>>();
       clockLogs.forEach((cl) => {
-        if (!cl.staffProfileId || !cl.clockIn) return;
+        if (!cl.staffId || !cl.clockIn) return;
         const dayKey = new Date(cl.clockIn).toISOString().split('T')[0];
-        if (!presentDaysByStaff.has(cl.staffProfileId)) {
-          presentDaysByStaff.set(cl.staffProfileId, new Set());
+        if (!presentDaysByStaff.has(cl.staffId)) {
+          presentDaysByStaff.set(cl.staffId, new Set());
         }
-        presentDaysByStaff.get(cl.staffProfileId)!.add(dayKey);
+        presentDaysByStaff.get(cl.staffId)!.add(dayKey);
       });
 
       // Fetch approved leaves overlapping this month
