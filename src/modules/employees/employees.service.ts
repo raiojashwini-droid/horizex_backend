@@ -5,67 +5,8 @@ import bcrypt from 'bcrypt';
 
 export class EmployeesService {
   private static async ensureDefaultEmployees() {
-    try {
-      const count = await prisma.staffProfile.count();
-      if (count > 0) return;
-
-      const defaultEmps = [
-        {
-          employeeNo: 'EMP-APEX-2026-00004',
-          companyId: '1',
-          buildingId: '1',
-          department: 'Operations',
-          firstName: 'Sarah',
-          lastName: 'Smith',
-          email: 'sarah.smith@property.com',
-          phone: '+1 (514) 555-0188',
-          role: 'COWORKER',
-          designation: 'Assistant Property Manager',
-          employmentType: 'Full-time',
-          shiftId: '1',
-          salary: 4500,
-          status: 'Active',
-        },
-        {
-          employeeNo: 'EMP-APEX-2026-00005',
-          companyId: '1',
-          buildingId: '1',
-          department: 'Maintenance',
-          firstName: 'Mike',
-          lastName: 'Johnson',
-          email: 'mike.johnson@property.com',
-          phone: '+1 (514) 555-0189',
-          role: 'COWORKER',
-          designation: 'Maintenance Supervisor',
-          employmentType: 'Full-time',
-          shiftId: '1',
-          salary: 4200,
-          status: 'Active',
-        },
-        {
-          employeeNo: 'EMP-APEX-2026-00006',
-          companyId: '1',
-          buildingId: '1',
-          department: 'Sales & Leasing',
-          firstName: 'Sarah',
-          lastName: 'Jenkins',
-          email: 'sarah.jenkins@property.com',
-          phone: '+1 (514) 555-0190',
-          role: 'COWORKER',
-          designation: 'Listing Agent',
-          employmentType: 'Full-time',
-          shiftId: '1',
-          salary: 4800,
-          status: 'Active',
-        },
-      ];
-
-      for (const emp of defaultEmps) {
-        await EmployeesService.createEmployee(emp);
-      }
-    } catch (err) {
-      console.warn('Could not auto-seed default employees:', err);
-    }
+    // Disabled auto-seeding of dummy employees; empty DB returns empty list
+    return;
   }
 
   static async listEmployees(filters: any = {}) {
