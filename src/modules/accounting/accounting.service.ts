@@ -1126,7 +1126,7 @@ export class AccountingService {
    */
   static async getAccountReport(
     accountId: string,
-    filters?: { startDate?: string; endDate?: string }
+    filters?: { companyId?: string | null; buildingId?: string | null; startDate?: string; endDate?: string }
   ) {
     const ledger = await this.getAccountTransactions(accountId, filters);
     const reconciliations = await this.getBankReconciliations(accountId);
