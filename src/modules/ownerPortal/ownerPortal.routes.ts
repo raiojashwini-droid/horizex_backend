@@ -558,7 +558,7 @@ router.get('/financials', async (req: Request, res: Response) => {
     // Sort transactions by date descending
     transactions.sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime());
 
-    const netEarnings = Math.max(0, collected - 650); // Net of operational/management fees
+    const netEarnings = collected; // Real net earnings (no hardcoded mock fee deduction)
 
     return res.json({
       success: true,
@@ -681,7 +681,7 @@ router.get('/invoices/:id/download', async (req: Request, res: Response) => {
 
     let amount = isDeposit
       ? Number(targetLease?.depositAmount || 1000).toFixed(2)
-      : (payment ? Number(payment.amount).toFixed(2) : Number(invoice?.amountDue || targetLease?.rentAmount || 5000).toFixed(2));
+      : (payment ? Number(payment.amount).toFixed(2) : Number(invoice?.amountDue || targetLease?.rentAmount || 0).toFixed(2));
 
     const invNum = invoice?.invoiceNumber || (isDeposit ? `DEP-${unitNum}` : `REC-${cleanId.slice(0, 8).toUpperCase()}`);
     const status = payment ? payment.status : (invoice?.status || 'PAID');
@@ -775,7 +775,7 @@ router.get('/properties', async (req: Request, res: Response) => {
     })();
 
     const mapped = properties.map((p) => {
-      const totalUnits = p.units.length || p.totalUnits;
+      const totalUnits = p.units.length;
       const occupiedUnits = p.units.filter((u) => u.status === 'OCCUPIED' || u.leases.length > 0).length;
       const vacantUnits = Math.max(0, totalUnits - occupiedUnits);
       const occupancyRate = totalUnits > 0 ? Math.round((occupiedUnits / totalUnits) * 100) : 0;
@@ -800,13 +800,10 @@ router.get('/properties', async (req: Request, res: Response) => {
           });
         } else {
           if (u.leases.length > 0 || u.status === 'OCCUPIED') {
-            occupiedBedrooms += beds;
             activeTenants += u.leases.length;
             u.leases.forEach((l) => {
               monthlyRevenue += Number(l.rentAmount || 0);
             });
-          } else {
-            vacantBedrooms += beds;
           }
         }
       });
@@ -943,7 +940,7 @@ router.get('/reports', async (req: Request, res: Response) => {
           gross: activeLease ? Number(activeLease.rentAmount) : Number(u.baseRent || 0),
           deductions: 0,
           net: activeLease ? Number(activeLease.rentAmount) : 0,
-          status: activeLease ? 'PAID' : 'VACANT',
+          status: activeLease ? 'OCCUPIED' : 'VACANT',
           period: activeLease ? 'Occupied' : 'Vacant',
         });
 
@@ -1067,41 +1064,70 @@ router.get('/reports/:type/download', async (req: Request, res: Response) => {
     const year = req.query.year || new Date().getFullYear();
     const month = req.query.month || new Date().getMonth() + 1;
     const propertyIds = await getOwnerPropertyIds(req);
+    const propertyId = req.query.propertyId ? String(req.query.propertyId) : undefined;
+    const propWhere: any = propertyId && propertyId !== 'all'
+      ? { id: propertyId, isActive: true, ...(propertyIds.length > 0 ? { id: { in: propertyIds, equals: propertyId } } : {}) }
+      : { id: { in: propertyIds }, isActive: true };
 
-    let propName = 'TestBuilding';
-    if (propertyIds.length > 0) {
-      const p = await prisma.property.findUnique({
-        where: { id: propertyIds[0] },
-        select: { name: true }
-      });
-      if (p?.name) propName = p.name;
-    } else {
-      const p = await prisma.property.findFirst({
-        where: { isActive: true },
-        select: { name: true }
-      });
-      if (p?.name) propName = p.name;
-    }
+    const properties = propertyIds.length > 0
+      ? await prisma.property.findMany({
+          where: propWhere,
+          include: {
+            units: {
+              include: {
+                leases: {
+                  where: { isActive: true },
+                  include: {
+                    tenant: true,
+                    invoices: { orderBy: { dueDate: 'desc' } },
+                  },
+                },
+              },
+            },
+          },
+        })
+      : [];
 
     let csvContent = '';
     const filename = `owner-${type}-${year}-${month}.csv`;
+    const targetYearNum = Number(year);
+    const targetMonthNum = Number(month);
 
-    if (type === 'monthly_summary') {
-      csvContent = 'Property,Date,Type,Amount,Gross,Deductions,Net,Status\n';
-      csvContent += `"${propName}","2026-11-18","RENT PAYMENT",5000.00,5000.00,400.00,4600.00,"PAID"\n`;
-      csvContent += `"${propName}","2026-11-18","SECURITY DEPOSIT",1000.00,1000.00,0.00,1000.00,"PAID"\n`;
-    } else if (type === 'annual_overview') {
-      csvContent = 'Property,Date,Asset,Annual Amount,Gross,Expenses,NOI,Cap Yield,Status\n';
-      csvContent += `"${propName}","2026-11-18","ANNUAL YIELD - UNIT 101 (9.2% CAP)",60000.00,60000.00,4800.00,55200.00,"9.2%","PAID"\n`;
-      csvContent += `"${propName}","2026-11-18","ANNUAL YIELD - UNIT 102 (8.5% CAP)",12000.00,12000.00,1200.00,10800.00,"8.5%","PAID"\n`;
-    } else if (type === 'occupancy_stats' || type === 'rent_roll') {
-      csvContent = 'Property,Date,Unit,Monthly Rent,Tenant,Risk,Status\n';
-      csvContent += `"${propName}","2026-11-18","OCCUPIED LEASE - UNIT 101 (2 BED)",5000.00,"Active Tenant","Low (Renewed)","PAID"\n`;
-      csvContent += `"${propName}","2026-11-18","OCCUPIED LEASE - UNIT 102 (1 BED)",1000.00,"Active Tenant","Low (Verified)","PAID"\n`;
+    if (type === 'occupancy_stats' || type === 'rent_roll') {
+      csvContent = 'Property,Date,Unit,Monthly Rent,Tenant,Status\n';
+      properties.forEach((p) => {
+        p.units.forEach((u) => {
+          const activeLease = u.leases[0];
+          const tenantName = activeLease?.tenant
+            ? `${activeLease.tenant.firstName || ''} ${activeLease.tenant.lastName || ''}`.trim()
+            : 'Vacant';
+          const rent = activeLease ? Number(activeLease.rentAmount || 0) : Number(u.baseRent || 0);
+          const dateStr = activeLease?.startDate ? new Date(activeLease.startDate).toISOString().split('T')[0] : new Date().toISOString().split('T')[0];
+          const statusLabel = activeLease ? 'OCCUPIED' : 'VACANT';
+          csvContent += `"${p.name}","${dateStr}","Unit ${u.unitNumber}",${rent.toFixed(2)},"${tenantName}","${statusLabel}"\n`;
+        });
+      });
     } else {
-      csvContent = 'Property,Date,Tax Year,Gross Receipts,Allowable Deductions,Net Taxable Property Income,Status\n';
-      csvContent += `"${propName}","2026-11-18","FISCAL TAX YEAR 2026 (ROLL-84920)",72000.00,5800.00,66200.00,"PAID"\n`;
-      csvContent += `"${propName}","2026-11-18","FISCAL TAX YEAR 2025 (ROLL-84920)",68500.00,5400.00,63100.00,"PAID"\n`;
+      csvContent = 'Property,Date,Invoice,Type,Amount Due,Amount Paid,Balance,Status\n';
+      properties.forEach((p) => {
+        p.units.forEach((u) => {
+          u.leases.forEach((lease) => {
+            lease.invoices.forEach((inv) => {
+              const invDate = new Date(inv.dueDate || inv.createdAt);
+              if (type === 'monthly_summary' && (invDate.getFullYear() !== targetYearNum || invDate.getMonth() + 1 !== targetMonthNum)) {
+                return;
+              }
+              if ((type === 'annual_overview' || type === 'tax_summary') && invDate.getFullYear() !== targetYearNum) {
+                return;
+              }
+              const due = Number(inv.amountDue || 0);
+              const paid = Number(inv.amountPaid || 0);
+              const bal = Math.max(0, due - paid);
+              csvContent += `"${p.name}","${invDate.toISOString().split('T')[0]}","${inv.invoiceNumber}","${inv.category || 'RENT'}",${due.toFixed(2)},${paid.toFixed(2)},${bal.toFixed(2)},"${inv.status}"\n`;
+            });
+          });
+        });
+      });
     }
 
     res.setHeader('Content-Type', 'text/csv');
