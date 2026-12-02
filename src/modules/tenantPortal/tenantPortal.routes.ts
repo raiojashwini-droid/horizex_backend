@@ -55,7 +55,7 @@ router.get('/profile', async (req: Request, res: Response) => {
     });
 
     const activeLease = tenant?.leases?.[0];
-    const buildingName = activeLease?.unit?.property?.name || 'Horizex Property';
+    const buildingName = activeLease?.unit?.property?.name || '';
     const unitNumber = activeLease?.unit?.unitNumber || '';
 
     let profilePictureUrl = null;
@@ -80,7 +80,7 @@ router.get('/profile', async (req: Request, res: Response) => {
       phone: user?.phone || tenant?.phone || '',
       buildingName,
       unitNumber,
-      companyName: activeLease?.unit?.property?.company?.name || 'Horizex Real Estate',
+      companyName: activeLease?.unit?.property?.company?.name || '',
       tenantId: tenant?.id || '',
       profilePictureUrl,
       role: 'TENANT'
@@ -311,7 +311,7 @@ router.get('/lease', async (req: Request, res: Response) => {
     const tenant = await getTenantFromUser(req.user?.userId);
     const lease = tenant?.leases?.find((l: any) => l.status === 'ACTIVE') || tenant?.leases?.[0];
 
-    const adminPhone = lease?.unit?.property?.company?.contactPhone || tenant?.company?.contactPhone || '+1 (514) 555-0199';
+    const adminPhone = lease?.unit?.property?.company?.contactPhone || tenant?.company?.contactPhone || '';
 
     if (!lease) {
       return res.json({
@@ -329,9 +329,10 @@ router.get('/lease', async (req: Request, res: Response) => {
     return res.json({
       hasLease: true,
       id: lease.id,
-      unit: lease.unit?.unitNumber || 'N/A',
-      property: lease.unit?.property?.name || 'Property',
-      address: lease.unit?.property?.address || 'Address on file',
+      unit: lease.unit?.unitNumber || '',
+      property: lease.unit?.property?.name || '',
+      address: lease.unit?.property?.address || '',
+      leaseType: lease.leaseType || (lease.endDate ? 'Fixed Term' : 'Month-to-Month'),
       startDate: lease.startDate,
       endDate: lease.endDate,
       monthlyRent: getEffectiveLeaseRent({ ...lease, renewals }),
@@ -758,22 +759,7 @@ router.post('/tickets', async (req: Request, res: Response) => {
 // 7. Vehicles
 router.get('/vehicles', async (req: Request, res: Response) => {
   try {
-    let tenant: any = await getTenantFromUser(req.user?.userId);
-
-    // Fallback: If user is an Admin/PM testing the portal, find first active tenant with leases
-    if (!tenant) {
-      tenant = await prisma.tenant.findFirst({
-        where: { isActive: true },
-        include: {
-          company: true,
-          leases: {
-            where: { isActive: true },
-            include: { unit: { include: { property: true } } },
-            orderBy: { startDate: 'desc' }
-          }
-        }
-      });
-    }
+    const tenant: any = await getTenantFromUser(req.user?.userId);
 
     if (!tenant) return res.json([]);
 
@@ -1249,34 +1235,7 @@ router.post('/insurance', async (req: Request, res: Response) => {
 // 10. Reports (Fully matches TenantReports.jsx expectations)
 router.get('/reports', async (req: Request, res: Response) => {
   try {
-    let tenant: any = await getTenantFromUser(req.user?.userId);
-
-    // Fallback: If user is an Admin/PM testing the portal, find first active tenant with leases
-    if (!tenant) {
-      tenant = await prisma.tenant.findFirst({
-        where: { isActive: true },
-        include: {
-          company: true,
-          leases: {
-            where: { isActive: true },
-            include: { unit: { include: { property: true } } },
-            orderBy: { startDate: 'desc' }
-          }
-        }
-      });
-    }
-
-    if (!tenant) {
-      tenant = await prisma.tenant.findFirst({
-        include: {
-          company: true,
-          leases: {
-            include: { unit: { include: { property: true } } },
-            orderBy: { startDate: 'desc' }
-          }
-        }
-      });
-    }
+    const tenant: any = await getTenantFromUser(req.user?.userId);
 
     let totalPaid = 0;
     let totalOutstanding = 0;
@@ -1470,16 +1429,8 @@ router.get('/reports/:type/download', async (req: Request, res: Response) => {
 // 11. Support Chat / Messages
 router.get('/messages', async (req: Request, res: Response) => {
   try {
-    let tenant: any = await getTenantFromUser(req.user?.userId);
+    const tenant: any = await getTenantFromUser(req.user?.userId);
     const userId = req.user?.userId;
-
-    // Fallback: If user is an Admin/PM testing the portal, find first active tenant
-    if (!tenant) {
-      tenant = await prisma.tenant.findFirst({
-        where: { isActive: true },
-        include: { company: true, leases: { where: { isActive: true } } },
-      });
-    }
 
     // Resolve support contact
     let supportAdmin = await prisma.user.findFirst({
@@ -1500,10 +1451,10 @@ router.get('/messages', async (req: Request, res: Response) => {
     const contactName = supportAdmin ? `${supportAdmin.firstName || ''} ${supportAdmin.lastName || ''}`.trim() : 'Property Support';
     const supportContact = {
       id: supportAdmin?.id || 'support_admin',
-      name: contactName ? `${contactName} (Property Support)` : 'Horizex Property Support',
+      name: contactName ? `${contactName} (Property Support)` : 'Property Support',
       role: 'Property Management',
-      email: supportAdmin?.email || 'support@horizex.com',
-      phone: supportAdmin?.phone || '+1 (514) 555-0199',
+      email: supportAdmin?.email || '',
+      phone: supportAdmin?.phone || '',
     };
 
     if (!tenant) {
