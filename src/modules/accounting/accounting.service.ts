@@ -721,6 +721,8 @@ export class AccountingService {
       buildingName?: string;
       propertyId?: string;
       unitNumber?: string;
+      invoiceNumber?: string;
+      invoiceMonth?: string;
     }> = [];
 
     // Map payments -> Credits (Inflows)
@@ -729,6 +731,14 @@ export class AccountingService {
       const tenantName = p.tenant ? `${p.tenant.firstName} ${p.tenant.lastName}`.trim() : 'Tenant';
       const propName = p.invoice?.lease?.unit?.property?.name || '';
       const propId = p.invoice?.lease?.unit?.property?.id || '';
+      const invoiceNumber = p.invoice?.invoiceNumber || '';
+      const invoiceMonth = p.invoice?.dueDate
+        ? new Date(p.invoice.dueDate).toLocaleDateString('en-US', {
+            month: 'short',
+            year: 'numeric',
+            timeZone: 'UTC',
+          })
+        : '';
 
       transactions.push({
         id: p.id,
@@ -743,6 +753,8 @@ export class AccountingService {
         buildingName: propName,
         propertyId: propId,
         unitNumber: unitNum,
+        invoiceNumber,
+        invoiceMonth,
       });
     });
 
