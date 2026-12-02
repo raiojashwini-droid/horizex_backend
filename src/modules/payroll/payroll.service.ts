@@ -638,7 +638,7 @@ export class PayrollService {
   }
 
   static async generatePayrollRuns(body: any, authorName = 'Admin User') {
-    const { companyId = 1, payrollMonth, periodStart, periodEnd, records = [] } = body;
+    const { companyId, payrollMonth, periodStart, periodEnd, records = [] } = body;
     const adminId = await PayrollService.getSystemAdminId();
 
     const createdRuns = [];
@@ -709,6 +709,50 @@ export class PayrollService {
       const seqStr = String(runCount + 1).padStart(3, '0');
       const payrollNo = `PAY-APEX-2026-${seqStr}`;
 
+      const targetMonth = payrollMonth || new Date().toISOString().substring(0, 7);
+      const [yStr, mStr] = targetMonth.split('-');
+      const yearNum = Number(yStr) || new Date().getUTCFullYear();
+      const monthIdx = (Number(mStr) || new Date().getUTCMonth() + 1) - 1;
+      const monthDays = new Date(Date.UTC(yearNum, monthIdx + 1, 0)).getUTCDate();
+      const monthStart = new Date(Date.UTC(yearNum, monthIdx, 1, 0, 0, 0, 0));
+      const monthEnd = new Date(Date.UTC(yearNum, monthIdx + 1, 0, 23, 59, 59, 999));
+      const defaultStartStr = monthStart.toISOString().split('T')[0];
+      const defaultEndStr = monthEnd.toISOString().split('T')[0];
+
+      // Fetch real attendance clock logs for the month
+      const staffIds = users.map((u) => u.staffProfile?.id).filter(Boolean) as string[];
+      const clockLogs = staffIds.length > 0
+        ? await prisma.clockLog.findMany({
+            where: {
+              staffProfileId: { in: staffIds },
+              clockIn: { gte: monthStart, lte: monthEnd },
+            },
+            select: { staffProfileId: true, clockIn: true },
+          })
+        : [];
+
+      const presentDaysByStaff = new Map<string, Set<string>>();
+      clockLogs.forEach((cl) => {
+        if (!cl.staffProfileId || !cl.clockIn) return;
+        const dayKey = new Date(cl.clockIn).toISOString().split('T')[0];
+        if (!presentDaysByStaff.has(cl.staffProfileId)) {
+          presentDaysByStaff.set(cl.staffProfileId, new Set());
+        }
+        presentDaysByStaff.get(cl.staffProfileId)!.add(dayKey);
+      });
+
+      // Fetch approved leaves overlapping this month
+      const allLeaves = await PayrollService.listLeaves({ status: 'Approved' });
+      const countOverlappingDays = (startStr: string, endStr: string) => {
+        const s = new Date(`${startStr}T00:00:00Z`);
+        const e = new Date(`${endStr}T00:00:00Z`);
+        if (isNaN(s.getTime()) || isNaN(e.getTime())) return 0;
+        const clampedStart = s < monthStart ? monthStart : s;
+        const clampedEnd = e > new Date(Date.UTC(yearNum, monthIdx + 1, 0)) ? new Date(Date.UTC(yearNum, monthIdx + 1, 0)) : e;
+        if (clampedEnd < clampedStart) return 0;
+        return Math.floor((clampedEnd.getTime() - clampedStart.getTime()) / (1000 * 60 * 60 * 24)) + 1;
+      };
+
       for (let i = 0; i < users.length; i++) {
         const u = users[i];
         const meta = metaMap.get(u.id) || {};
@@ -721,11 +765,29 @@ export class PayrollService {
           ? Number(meta.salary)
           : (u.staffProfile?.hourlyRate ? Number(u.staffProfile.hourlyRate) * 160 : 0);
 
+        const staffId = u.staffProfile?.id;
+        const presentDays = staffId ? (presentDaysByStaff.get(staffId)?.size || 0) : 0;
+
+        let paidLeaveDays = 0;
+        let unpaidLeaveDays = 0;
+        allLeaves
+          .filter((lv) => String(lv.employeeId) === String(u.id))
+          .forEach((lv) => {
+            const days = countOverlappingDays(lv.startDate, lv.endDate || lv.startDate);
+            const t = String(lv.leaveType || '').toLowerCase();
+            if (t.includes('unpaid')) {
+              unpaidLeaveDays += days;
+            } else {
+              paidLeaveDays += days;
+            }
+          });
+
+        const payableDays = Math.min(monthDays, presentDays + paidLeaveDays);
+        const perDayRate = monthDays > 0 ? basicSalary / monthDays : 0;
+        const netSalary = Math.round(perDayRate * payableDays * 100) / 100;
+        const deductions = Math.max(0, Math.round((basicSalary - netSalary) * 100) / 100);
+
         const runId = `pay-${Date.now()}-${u.id.slice(0, 6)}`;
-        const allowances = parseFloat((basicSalary * 0.1).toFixed(2));
-        const deductions = 0;
-        const tax = parseFloat((basicSalary * 0.12).toFixed(2));
-        const netSalary = parseFloat((basicSalary + allowances - deductions - tax).toFixed(2));
 
         const runRecord = {
           id: runId,
@@ -738,17 +800,22 @@ export class PayrollService {
           companyId: u.companyId || meta.companyId || '',
           buildingId: meta.buildingId || '',
           buildingName: meta.buildingName || u.company?.name || '-',
-          payrollMonth: payrollMonth || new Date().toISOString().substring(0, 7),
-          periodStart: periodStart || new Date(new Date().getFullYear(), new Date().getMonth(), 1).toISOString().split('T')[0],
-          periodEnd: periodEnd || new Date(new Date().getFullYear(), new Date().getMonth() + 1, 0).toISOString().split('T')[0],
+          payrollMonth: targetMonth,
+          periodStart: periodStart || defaultStartStr,
+          periodEnd: periodEnd || defaultEndStr,
           cycle: 'Monthly',
           basicSalary,
-          allowances,
+          allowances: 0,
           bonus: 0,
           overtimePay: 0,
           deductions,
-          tax,
+          tax: 0,
           netSalary,
+          monthDays,
+          presentDays,
+          paidLeaveDays,
+          unpaidLeaveDays,
+          payableDays,
           status: 'Pending Approval',
           createdAt: new Date().toISOString(),
           createdBy: authorName,
