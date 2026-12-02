@@ -27,7 +27,13 @@ export class PropertiesService {
         },
         units: {
           where: { isActive: true },
-          select: { id: true, status: true, baseRent: true },
+          select: {
+            id: true,
+            unitNumber: true,
+            status: true,
+            baseRent: true,
+            unitType: { select: { name: true } },
+          },
         },
         _count: {
           select: {
