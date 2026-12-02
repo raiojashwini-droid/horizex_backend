@@ -2,6 +2,7 @@ import { prisma } from '../../config/db';
 import { AppError } from '../../middlewares/errorHandler';
 import { createAuditLog } from '../../utils/auditLogger.util';
 import { hashPassword } from '../../utils/password.util';
+import { getEffectiveLeaseRent } from '../../utils/leaseRent';
 
 export class TenantsService {
   static async listTenants(companyId?: string | null, search?: string) {
@@ -33,6 +34,7 @@ export class TenantsService {
                 property: { select: { id: true, name: true } },
               },
             },
+            renewals: { where: { status: 'ACCEPTED' } },
           },
         },
         invoices: {
@@ -84,7 +86,7 @@ export class TenantsService {
           : (meta.unitNumber ? `Unit ${meta.unitNumber}` : 'No Active Lease'),
         activeLeaseId: activeLease?.id || null,
         leaseStatus: activeLease ? 'Active' : (type === 'Resident' || type === 'RESIDENT' ? 'Resident' : 'None'),
-        rent: activeLease?.rentAmount ? Number(activeLease.rentAmount) : 0,
+        rent: activeLease ? getEffectiveLeaseRent(activeLease) : 0,
         balanceDue: Math.round(totalBalanceDue * 100) / 100,
         createdAt: tenant.createdAt,
         parentId: meta.parentId || null,

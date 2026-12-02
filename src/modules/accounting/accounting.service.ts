@@ -1,6 +1,7 @@
 import { prisma } from '../../config/db';
 import { AppError } from '../../middlewares/errorHandler';
 import { createAuditLog } from '../../utils/auditLogger.util';
+import { getEffectiveLeaseRent } from '../../utils/leaseRent';
 
 export class AccountingService {
   /**
@@ -203,13 +204,14 @@ export class AccountingService {
   }) {
     const lease = await prisma.lease.findUnique({
       where: { id: data.leaseId },
-      include: { tenant: true },
+      include: { tenant: true, renewals: { where: { status: 'ACCEPTED' } } },
     });
     if (!lease) {
       throw new AppError('Lease agreement not found', 404);
     }
     const tenantId = lease.tenantId;
-    const amount = Number(data.amount ?? data.amountDue ?? lease.rentAmount);
+    const dueDateObj = data.dueDate ? new Date(data.dueDate) : new Date();
+    const amount = Number(data.amount ?? data.amountDue ?? getEffectiveLeaseRent(lease, dueDateObj));
     const invoiceNumber = await AccountingService.generateNextInvoiceNumber();
 
     return prisma.invoice.create({

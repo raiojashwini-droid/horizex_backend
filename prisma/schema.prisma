@@ -330,6 +330,8 @@ model LeaseRenewal {
   leaseId         String
   lease           Lease         @relation(fields: [leaseId], references: [id], onDelete: Cascade)
   proposedRent    Decimal       @db.Decimal(10, 2)
+  previousRent    Decimal?      @db.Decimal(10, 2)
+  effectiveDate   DateTime?
   proposedEndDate DateTime
   noticeSentDate  DateTime      @default(now())
   responseDate    DateTime?

@@ -2,6 +2,7 @@ import { Prisma } from '@prisma/client';
 import { prisma } from '../../config/db';
 import { AppError } from '../../middlewares/errorHandler';
 import { createAuditLog } from '../../utils/auditLogger.util';
+import { getEffectiveLeaseRent, getUpcomingLeaseRenewal } from '../../utils/leaseRent';
 
 export class LeasesService {
   static async listRenewals(companyId?: string | null) {
@@ -116,7 +117,7 @@ export class LeasesService {
             },
           },
         },
-        renewals: { orderBy: { noticeSentDate: 'desc' }, take: 1 },
+        renewals: { orderBy: { noticeSentDate: 'desc' } },
       },
       orderBy: { startDate: 'desc' },
     });
@@ -188,8 +189,9 @@ export class LeasesService {
         unitNumber,
         bedroom,
         term,
-        monthlyRent: Number(l.rentAmount),
-        rentAmount: Number(l.rentAmount),
+        monthlyRent: getEffectiveLeaseRent(l),
+        rentAmount: getEffectiveLeaseRent(l),
+        upcomingRenewal: getUpcomingLeaseRenewal(l),
         status,
         leaseType,
         isCredentialsSent: true,
@@ -621,9 +623,25 @@ export class LeasesService {
     const mappedStatus = normalizedStatus === 'REFUSED' ? 'REJECTED' : normalizedStatus;
     const validStatus = mappedStatus as any;
 
+    const now = new Date();
+    const currentEnd = renewal.lease?.endDate ? new Date(renewal.lease.endDate) : null;
+    const isFutureTerm = Boolean(currentEnd && currentEnd.getTime() > now.getTime());
+    const effectiveDate = mappedStatus === 'ACCEPTED'
+      ? (isFutureTerm && currentEnd ? new Date(currentEnd.getTime() + 1) : now)
+      : undefined;
+
     const updated = await prisma.leaseRenewal.update({
       where: { id: renewal.id },
-      data: { status: validStatus },
+      data: {
+        status: validStatus,
+        ...(mappedStatus === 'ACCEPTED' || mappedStatus === 'REJECTED' ? { responseDate: now } : {}),
+        ...(mappedStatus === 'ACCEPTED'
+          ? {
+              effectiveDate,
+              previousRent: renewal.lease?.rentAmount,
+            }
+          : {}),
+      },
     });
 
     if (mappedStatus === 'ACCEPTED') {
@@ -631,7 +649,7 @@ export class LeasesService {
         where: { id: renewal.leaseId },
         data: {
           endDate: renewal.proposedEndDate,
-          rentAmount: renewal.proposedRent,
+          ...(isFutureTerm ? {} : { rentAmount: renewal.proposedRent }),
           status: 'ACTIVE',
           isActive: true,
         },

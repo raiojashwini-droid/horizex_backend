@@ -1,4 +1,5 @@
 import { prisma } from '../../config/db';
+import { getEffectiveLeaseRent } from '../../utils/leaseRent';
 
 export interface RentRollSummary {
   totalUnits: number;
@@ -69,6 +70,9 @@ export class RentRollService {
                 tenant: true,
                 invoices: {
                   where: { status: { in: ['UNPAID', 'OVERDUE', 'PARTIALLY_PAID'] } },
+                },
+                renewals: {
+                  where: { status: 'ACCEPTED' },
                 },
               },
             },
@@ -224,7 +228,7 @@ export class RentRollService {
             });
 
             if (matchingLease) {
-              const actualRent = Number(matchingLease.rentAmount || 0);
+              const actualRent = getEffectiveLeaseRent(matchingLease);
               let outRent = 0;
               let outDeposit = 0;
               const invList = invoiceMap.get(matchingLease.id) || matchingLease.invoices || [];
@@ -408,7 +412,7 @@ export class RentRollService {
           } else if (activeLease) {
             // Actively Leased Full Unit
             occupiedUnits += 1;
-            const actualRent = Number(activeLease.rentAmount || 0);
+            const actualRent = getEffectiveLeaseRent(activeLease);
             totalActualMonthlyRent += actualRent;
             totalPotentialMonthlyRent += actualRent;
 

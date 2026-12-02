@@ -3,6 +3,7 @@ import path from 'path';
 import { prisma } from '../../config/db';
 import { AppError } from '../../middlewares/errorHandler';
 import { createAuditLog } from '../../utils/auditLogger.util';
+import { getEffectiveLeaseRent } from '../../utils/leaseRent';
 
 const DATA_DIR = path.join(__dirname, '../../../data');
 const SETTINGS_FILE = path.join(DATA_DIR, 'readiness_settings.json');
@@ -276,7 +277,7 @@ export class UnitsService {
         readiness: true,
         leases: {
           where: { isActive: true },
-          include: { tenant: true },
+          include: { tenant: true, renewals: { where: { status: 'ACCEPTED' } } },
           orderBy: { startDate: 'desc' },
         },
         tickets: {
@@ -385,7 +386,7 @@ export class UnitsService {
               : 'Leased',
             startDate: activeLease.startDate ? activeLease.startDate.toISOString() : null,
             endDate: activeLease.endDate ? activeLease.endDate.toISOString() : null,
-            amount: activeLease.rentAmount ? Number(activeLease.rentAmount) : Number(unit.baseRent),
+            amount: activeLease ? getEffectiveLeaseRent(activeLease) : Number(unit.baseRent),
           }
         : null,
       occupants: activeLease && activeLease.tenant

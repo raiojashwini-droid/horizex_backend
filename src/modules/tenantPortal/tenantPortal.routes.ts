@@ -4,6 +4,7 @@ import { authenticate } from '../../middlewares/auth.middleware';
 import { uploadBase64Image } from '../../config/cloudinary';
 import { hashPassword } from '../../utils/password.util';
 import { emitToConversation, emitGlobal } from '../../config/socket';
+import { getEffectiveLeaseRent } from '../../utils/leaseRent';
 import crypto from 'crypto';
 
 const router = Router();
@@ -33,6 +34,9 @@ async function getTenantFromUser(userId?: string) {
                 include: { company: true }
               }
             }
+          },
+          renewals: {
+            where: { status: 'ACCEPTED' }
           }
         },
         orderBy: { startDate: 'desc' }
@@ -240,7 +244,7 @@ router.get('/dashboard', async (req: Request, res: Response) => {
     let nextDueDate: string | null = null;
 
     if (activeLease) {
-      currentRent = Number(activeLease.rentAmount || 0);
+      currentRent = getEffectiveLeaseRent(activeLease);
       if (openInvoices.length > 0) {
         const hasOverdue = openInvoices.some((inv) => new Date(inv.dueDate) < new Date());
         rentDueStatus = hasOverdue ? 'Overdue' : 'Due Soon';
@@ -330,8 +334,8 @@ router.get('/lease', async (req: Request, res: Response) => {
       address: lease.unit?.property?.address || 'Address on file',
       startDate: lease.startDate,
       endDate: lease.endDate,
-      monthlyRent: Number(lease.rentAmount || 0),
-      rent: Number(lease.rentAmount || 0),
+      monthlyRent: getEffectiveLeaseRent({ ...lease, renewals }),
+      rent: getEffectiveLeaseRent({ ...lease, renewals }),
       deposit: Number(lease.depositAmount || 0),
       status: lease.status || 'ACTIVE',
       adminPhone,
@@ -999,7 +1003,7 @@ Tenant Email:  ${tenant.email}
 Property:      ${activeLease?.unit?.property?.name || 'Property'}
 Unit Number:   ${activeLease?.unit?.unitNumber || 'N/A'}
 Lease Term:    ${activeLease?.startDate ? new Date(activeLease.startDate).toLocaleDateString() : 'N/A'} to ${activeLease?.endDate ? new Date(activeLease.endDate).toLocaleDateString() : 'N/A'}
-Monthly Rent:  $${Number(activeLease?.rentAmount || 0).toFixed(2)}
+Monthly Rent:  $${getEffectiveLeaseRent(activeLease).toFixed(2)}
 Deposit:       $${Number(activeLease?.depositAmount || 0).toFixed(2)}
 Status:        ${activeLease?.status || 'ACTIVE'}
 ===================================================
