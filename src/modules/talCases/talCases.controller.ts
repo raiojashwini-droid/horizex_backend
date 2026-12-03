@@ -65,3 +65,39 @@ export const completeTask = async (req: Request, res: Response, next: NextFuncti
   }
 };
 
+export const listLawyers = async (_req: Request, res: Response, next: NextFunction) => {
+  try {
+    const lawyers = await TalCasesService.listLawyers();
+    return sendSuccess(res, lawyers, 200);
+  } catch (err) {
+    return next(err);
+  }
+};
+
+export const createLawyer = async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const lawyer = await TalCasesService.createLawyer(req.body, req.user?.userId);
+    return sendSuccess(res, lawyer, 201);
+  } catch (err) {
+    return next(err);
+  }
+};
+
+export const updateLawyer = async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const lawyer = await TalCasesService.updateLawyer(req.params.id, req.body, req.user?.userId);
+    return sendSuccess(res, lawyer, 200);
+  } catch (err) {
+    return next(err);
+  }
+};
+
+export const deleteLawyer = async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const result = await TalCasesService.deleteLawyer(req.params.id, req.user?.userId);
+    return sendSuccess(res, result, 200);
+  } catch (err) {
+    return next(err);
+  }
+};
+

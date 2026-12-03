@@ -15,6 +15,7 @@ export class TalCasesService {
         property: { select: { id: true, name: true, address: true, companyId: true } },
         unit: { select: { id: true, unitNumber: true } },
         tenant: { select: { id: true, firstName: true, lastName: true, phone: true } },
+        lawyer: { select: { id: true, name: true, firm: true, phone: true, email: true } },
         events: {
           where: { isCompleted: false },
           orderBy: { eventDate: 'asc' },
@@ -36,6 +37,7 @@ export class TalCasesService {
         property: true,
         unit: true,
         tenant: true,
+        lawyer: true,
         events: { orderBy: { eventDate: 'asc' } },
       },
     });
@@ -56,6 +58,8 @@ export class TalCasesService {
       filingDate: string;
       amountClaimed: number;
       evidenceUrls?: string[];
+      lawyerId?: string | null;
+      lawyerName?: string | null;
     },
     companyId?: string | null,
     actorUserId?: string
@@ -80,16 +84,29 @@ export class TalCasesService {
       throw new AppError('Property not found or access denied', 404, 'PROPERTY_NOT_FOUND');
     }
 
+    let resolvedLawyerName = data.lawyerName || null;
+    if (data.lawyerId) {
+      const lawyer = await prisma.lawyer.findUnique({ where: { id: data.lawyerId } });
+      if (lawyer) {
+        resolvedLawyerName = lawyer.firm ? `${lawyer.name} (${lawyer.firm})` : lawyer.name;
+      }
+    }
+
     const talCase = await prisma.talCase.create({
       data: {
         propertyId: data.propertyId,
         unitId: data.unitId,
         tenantId: data.tenantId,
+        lawyerId: data.lawyerId || null,
+        lawyerName: resolvedLawyerName,
         docketNumber: data.docketNumber,
         filingDate: new Date(data.filingDate),
         amountClaimed: data.amountClaimed,
         evidenceUrls: data.evidenceUrls ?? [],
         status: 'FILED',
+      },
+      include: {
+        lawyer: true,
       },
     });
 
@@ -147,6 +164,91 @@ export class TalCasesService {
       where: { id: eventId },
       data: { isCompleted: true },
     });
+  }
+
+  static async listLawyers() {
+    return prisma.lawyer.findMany({
+      where: { isActive: true },
+      orderBy: { name: 'asc' },
+    });
+  }
+
+  static async createLawyer(
+    data: { name: string; firm?: string | null; phone?: string | null; email?: string | null },
+    actorUserId?: string
+  ) {
+    const lawyer = await prisma.lawyer.create({
+      data: {
+        name: data.name.trim(),
+        firm: data.firm?.trim() || null,
+        phone: data.phone?.trim() || null,
+        email: data.email?.trim() || null,
+      },
+    });
+
+    await createAuditLog({
+      userId: actorUserId,
+      action: 'CREATE_LAWYER',
+      entityType: 'Lawyer',
+      entityId: lawyer.id,
+      newData: lawyer,
+    });
+
+    return lawyer;
+  }
+
+  static async updateLawyer(
+    id: string,
+    data: { name?: string; firm?: string | null; phone?: string | null; email?: string | null },
+    actorUserId?: string
+  ) {
+    const existing = await prisma.lawyer.findUnique({ where: { id } });
+    if (!existing) {
+      throw new AppError('Attorney not found', 404, 'LAWYER_NOT_FOUND');
+    }
+
+    const updated = await prisma.lawyer.update({
+      where: { id },
+      data: {
+        ...(data.name !== undefined && { name: data.name.trim() }),
+        ...(data.firm !== undefined && { firm: data.firm?.trim() || null }),
+        ...(data.phone !== undefined && { phone: data.phone?.trim() || null }),
+        ...(data.email !== undefined && { email: data.email?.trim() || null }),
+      },
+    });
+
+    await createAuditLog({
+      userId: actorUserId,
+      action: 'UPDATE_LAWYER',
+      entityType: 'Lawyer',
+      entityId: updated.id,
+      oldData: existing,
+      newData: updated,
+    });
+
+    return updated;
+  }
+
+  static async deleteLawyer(id: string, actorUserId?: string) {
+    const existing = await prisma.lawyer.findUnique({ where: { id } });
+    if (!existing) {
+      throw new AppError('Attorney not found', 404, 'LAWYER_NOT_FOUND');
+    }
+
+    await prisma.lawyer.update({
+      where: { id },
+      data: { isActive: false },
+    });
+
+    await createAuditLog({
+      userId: actorUserId,
+      action: 'DELETE_LAWYER',
+      entityType: 'Lawyer',
+      entityId: id,
+      oldData: existing,
+    });
+
+    return { success: true, message: 'Attorney deleted successfully' };
   }
 }
 

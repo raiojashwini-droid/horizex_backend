@@ -9,6 +9,26 @@ export const createTalCaseSchema = z.object({
     filingDate: z.string().datetime('Valid filing date is required'),
     amountClaimed: z.number().nonnegative('Amount claimed must be positive or zero'),
     evidenceUrls: z.array(z.string().url()).optional().default([]),
+    lawyerId: z.string().uuid().optional().nullable(),
+    lawyerName: z.string().optional().nullable(),
+  }),
+});
+
+export const createLawyerSchema = z.object({
+  body: z.object({
+    name: z.string().min(2, 'Attorney name is required'),
+    firm: z.string().optional().nullable(),
+    phone: z.string().optional().nullable(),
+    email: z.string().optional().nullable(),
+  }),
+});
+
+export const updateLawyerSchema = z.object({
+  body: z.object({
+    name: z.string().min(2, 'Attorney name is required').optional(),
+    firm: z.string().optional().nullable(),
+    phone: z.string().optional().nullable(),
+    email: z.string().optional().nullable(),
   }),
 });
 

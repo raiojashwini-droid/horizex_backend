@@ -494,6 +494,18 @@ model MaintenanceTicket {
   @@index([status])
 }
 
+model Lawyer {
+  id        String    @id @default(uuid())
+  name      String
+  firm      String?
+  phone     String?
+  email     String?
+  isActive  Boolean   @default(true)
+  cases     TalCase[]
+  createdAt DateTime  @default(now())
+  updatedAt DateTime  @updatedAt
+}
+
 model TalCase {
   id             String      @id @default(uuid())
   propertyId     String
@@ -502,6 +514,9 @@ model TalCase {
   unit           Unit        @relation(fields: [unitId], references: [id], onDelete: Cascade)
   tenantId       String
   tenant         Tenant      @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  lawyerId       String?
+  lawyer         Lawyer?     @relation(fields: [lawyerId], references: [id], onDelete: SetNull)
+  lawyerName     String?
   docketNumber   String      @unique
   filingDate     DateTime
   amountClaimed  Decimal     @db.Decimal(10, 2)
