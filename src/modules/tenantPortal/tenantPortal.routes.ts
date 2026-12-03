@@ -1070,17 +1070,18 @@ router.get('/insurance', async (req: Request, res: Response) => {
     if (!tenant) {
       return res.status(404).json({ message: 'Tenant record not found' });
     }
+    const tenantLeaseIds = (tenant.leases || []).map((l: any) => l.id).filter(Boolean);
     const activeLease = tenant?.leases?.[0];
 
-    // Find real insurance document in database
+    // Find real insurance document belonging strictly to this tenant (no unit-wide leak)
     const insuranceDoc = await prisma.document.findFirst({
       where: {
         type: 'Insurance',
         isActive: true,
         OR: [
           { userId: tenant.id },
-          { userId: req.user?.userId },
-          ...(activeLease ? [{ leaseId: activeLease.id }, { unitId: activeLease.unitId }] : [])
+          ...(req.user?.userId ? [{ userId: req.user.userId }] : []),
+          ...(tenantLeaseIds.length > 0 ? [{ leaseId: { in: tenantLeaseIds } }] : [])
         ]
       },
       orderBy: { createdAt: 'desc' }
@@ -1151,10 +1152,16 @@ router.post('/insurance', async (req: Request, res: Response) => {
     let finalFileUrl = fileUrl || null;
     if (finalFileUrl && typeof finalFileUrl === 'string' && finalFileUrl.startsWith('data:')) {
       try {
-        const cloudRes = await uploadBase64Image(finalFileUrl, 'horizex_insurance_documents');
-        if (cloudRes?.url) finalFileUrl = cloudRes.url;
+        const cloudRes = await uploadBase64Image(finalFileUrl, `horizex_documents/tenants/${tenant.id}/insurance`);
+        if (!cloudRes?.url) {
+          return res.status(500).json({ message: 'Cloudinary upload did not return a URL.' });
+        }
+        finalFileUrl = cloudRes.url;
       } catch (err: any) {
-        console.warn('Tenant portal insurance Cloudinary upload skipped/failed:', err?.message || err);
+        console.error('Tenant portal insurance Cloudinary upload failed:', err?.message || err);
+        return res.status(500).json({
+          message: err?.message || 'Failed to upload insurance document to Cloudinary.',
+        });
       }
     }
 

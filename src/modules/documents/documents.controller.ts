@@ -48,7 +48,9 @@ export const uploadDocument = async (req: Request, res: Response, next: NextFunc
     const unitLink = links.find((l: any) => l && l.entityType === 'UNIT' && l.entityId);
 
     if (tenantLink?.entityId) {
-      targetFolder = `horizex_documents/tenants/${tenantLink.entityId}`;
+      targetFolder = req.body.type === 'Insurance'
+        ? `horizex_documents/tenants/${tenantLink.entityId}/insurance`
+        : `horizex_documents/tenants/${tenantLink.entityId}`;
     } else if (leaseLink?.entityId) {
       const lease = await prisma.lease.findUnique({ where: { id: leaseLink.entityId }, select: { tenantId: true } }).catch(() => null);
       if (lease?.tenantId) {

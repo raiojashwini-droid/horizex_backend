@@ -216,8 +216,45 @@ export class TenantsService {
       orderBy: { createdAt: 'desc' },
     }).catch(() => []);
 
+    const tenantInsurances = await prisma.document.findMany({
+      where: {
+        isActive: true,
+        type: 'Insurance',
+        OR: [
+          { userId: tenant.id },
+          ...(leaseIds.length > 0 ? [{ leaseId: { in: leaseIds } }] : []),
+        ],
+      },
+      orderBy: { createdAt: 'desc' },
+    }).catch(() => []);
+
+    const formattedInsurances = tenantInsurances.map((ins) => {
+      let meta: any = {};
+      if (ins.links && typeof ins.links === 'object') {
+        if (Array.isArray(ins.links)) {
+          const metaObj = (ins.links as any[]).find((l: any) => l?.entityType === 'INSURANCE_META' || l?.provider || l?.policyNumber) || {};
+          meta = metaObj.meta || metaObj;
+        } else {
+          meta = ins.links;
+        }
+      }
+      return {
+        id: ins.id,
+        provider: meta.provider || ins.name.replace(/\.pdf$/i, '').replace(/_Insurance_Policy$/i, '').replace(/_/g, ' ') || 'Insurance Policy',
+        policyNumber: meta.policyNumber || 'POL-ONFILE',
+        coverageType: meta.coverageType || 'Tenant Liability',
+        startDate: meta.startDate || ins.createdAt.toISOString().split('T')[0],
+        endDate: meta.endDate || (ins.expiryDate ? ins.expiryDate.toISOString().split('T')[0] : ''),
+        status: meta.status || 'Active',
+        document: ins.name,
+        documentUrl: ins.fileUrl,
+        uploadedDocumentId: ins.id,
+      };
+    });
+
     return {
       ...tenant,
+      insurances: formattedInsurances,
       documents: tenantDocuments.map((d) => ({
         id: d.id,
         name: d.name,
