@@ -4,6 +4,7 @@ import { TenantsService } from './tenants.service';
 import { sendSuccess } from '../../utils/apiResponse.util';
 import { AppError } from '../../middlewares/errorHandler';
 import { prisma } from '../../config/db';
+import { sendMail } from '../../utils/mailer.util';
 
 export const listTenants = async (req: Request, res: Response, next: NextFunction) => {
   try {
@@ -97,6 +98,18 @@ export const sendTenantInvite = async (req: Request, res: Response, next: NextFu
         results.email.error = 'Valid email address missing';
       } else {
         const logId = `elog-${crypto.randomUUID().slice(0, 8)}`;
+        const subject = 'Welcome to Horizex - Resident Portal Invitation';
+        const html = `<p>Dear ${tenant.firstName || 'Resident'},</p><p>You have been invited to access the Horizex Resident Portal. Use your registered email: <b>${tenant.email}</b> to complete your activation.</p>`;
+        let emailStatus: 'SENT' | 'FAILED' = 'SENT';
+
+        try {
+          await sendMail({ to: tenant.email, subject, html });
+          results.email.success = true;
+        } catch (e: any) {
+          emailStatus = 'FAILED';
+          results.email.error = e?.message || 'Failed to send email';
+        }
+
         try {
           await prisma.$executeRawUnsafe(`
             INSERT INTO "EmailLog" (
@@ -104,20 +117,19 @@ export const sendTenantInvite = async (req: Request, res: Response, next: NextFu
               "recipientType", "status", "hasAttachments", "attachmentNames",
               "companyId", "sentAt", "createdAt"
             )
-            VALUES ($1, $2, $3, $4, $5, $6, 'TENANT', 'SENT', FALSE, '[]'::jsonb, $7, NOW(), NOW())
+            VALUES ($1, $2, $3, $4, $5, $6, 'TENANT', $7, FALSE, '[]'::jsonb, $8, NOW(), NOW())
           `,
             logId,
-            'Welcome to Horizex - Resident Portal Invitation',
-            `<p>Dear ${tenant.firstName || 'Resident'},</p><p>You have been invited to access the Horizex Resident Portal. Use your registered email: <b>${tenant.email}</b> to complete your activation.</p>`,
+            subject,
+            html,
             tenant.email,
             `${tenant.firstName} ${tenant.lastName}`.trim(),
             tenant.id,
+            emailStatus,
             tenant.companyId || null
           );
-          results.email.success = true;
-        } catch (e: any) {
-          // If EmailLog table is not available, still mark success
-          results.email.success = true;
+        } catch {
+          // EmailLog table write is best-effort
         }
       }
     }

@@ -4,6 +4,7 @@ import crypto from 'crypto';
 import { prisma } from '../../config/db';
 import { authenticate } from '../../middlewares/auth.middleware';
 import { authorizeRoles } from '../../middlewares/rbac.middleware';
+import { sendMail } from '../../utils/mailer.util';
 
 const router = Router();
 router.use(authenticate);
@@ -195,6 +196,18 @@ router.post(
           results.email.error = 'Valid email address missing';
         } else {
           const logId = `elog-${crypto.randomUUID().slice(0, 8)}`;
+          const subject = 'Welcome to Horizex - Owner Portal Invitation';
+          const html = `<p>Dear ${owner.firstName || 'Owner'},</p><p>You have been invited to the Horizex Owner Portal. Login with your registered email: <b>${owner.email}</b> to review properties and financial statements.</p>`;
+          let emailStatus: 'SENT' | 'FAILED' = 'SENT';
+
+          try {
+            await sendMail({ to: owner.email, subject, html });
+            results.email.success = true;
+          } catch (e: any) {
+            emailStatus = 'FAILED';
+            results.email.error = e?.message || 'Failed to send email';
+          }
+
           try {
             await prisma.$executeRawUnsafe(`
               INSERT INTO "EmailLog" (
@@ -202,18 +215,18 @@ router.post(
                 "recipientType", "status", "hasAttachments", "attachmentNames",
                 "sentAt", "createdAt"
               )
-              VALUES ($1, $2, $3, $4, $5, $6, 'OWNER', 'SENT', FALSE, '[]'::jsonb, NOW(), NOW())
+              VALUES ($1, $2, $3, $4, $5, $6, 'OWNER', $7, FALSE, '[]'::jsonb, NOW(), NOW())
             `,
               logId,
-              'Welcome to Horizex - Owner Portal Invitation',
-              `<p>Dear ${owner.firstName || 'Owner'},</p><p>You have been invited to the Horizex Owner Portal. Login with your registered email: <b>${owner.email}</b> to review properties and financial statements.</p>`,
+              subject,
+              html,
               owner.email,
               `${owner.firstName} ${owner.lastName}`.trim(),
-              owner.id
+              owner.id,
+              emailStatus
             );
-            results.email.success = true;
           } catch {
-            results.email.success = true;
+            // EmailLog table write is best-effort
           }
         }
       }

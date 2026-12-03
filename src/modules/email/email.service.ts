@@ -1,6 +1,7 @@
 import { prisma } from '../../config/db';
 import { AppError } from '../../middlewares/errorHandler';
 import { createAuditLog } from '../../utils/auditLogger.util';
+import { sendMail } from '../../utils/mailer.util';
 import crypto from 'crypto';
 
 export interface EmailTemplateItem {
@@ -263,6 +264,7 @@ export class EmailService {
     // 2. Attachments check
     let hasAttachments = false;
     let attachmentNames: string[] = [];
+    let mailAttachments: Array<{ filename: string; path: string }> = [];
     if (data.manualAttachmentIds && data.manualAttachmentIds.length > 0) {
       hasAttachments = true;
       try {
@@ -270,6 +272,9 @@ export class EmailService {
           SELECT name, "fileUrl" FROM "Document" WHERE id = ANY($1::text[])
         `, data.manualAttachmentIds);
         attachmentNames = docs.map((d) => d.name);
+        mailAttachments = docs
+          .filter((d) => d.fileUrl && String(d.fileUrl).startsWith('http'))
+          .map((d) => ({ filename: d.name || 'attachment', path: d.fileUrl }));
       } catch (e) {
         attachmentNames = data.manualAttachmentIds.map((id) => `Attachment_${id.slice(0, 5)}`);
       }
@@ -339,6 +344,21 @@ export class EmailService {
       }
 
       const logId = `elog-${crypto.randomUUID().slice(0, 8)}`;
+      let emailStatus: 'SENT' | 'FAILED' = 'SENT';
+
+      try {
+        await sendMail({
+          to: email,
+          subject: personalizedSubject,
+          html: personalizedBody,
+          attachments: mailAttachments.length > 0 ? mailAttachments : undefined,
+        });
+        successCount += 1;
+      } catch (err) {
+        console.error('Error sending SMTP email for recipient:', rec.id, err);
+        emailStatus = 'FAILED';
+        failedCount += 1;
+      }
 
       try {
         await prisma.$executeRawUnsafe(`
@@ -347,7 +367,7 @@ export class EmailService {
             "recipientType", "templateId", "templateName", "status", "hasAttachments",
             "attachmentNames", "senderId", "companyId", "buildingId", "sentAt", "createdAt"
           )
-          VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, 'SENT', $10, $11::jsonb, $12, $13, $14, NOW(), NOW())
+          VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12::jsonb, $13, $14, $15, NOW(), NOW())
         `,
           logId,
           personalizedSubject,
@@ -358,17 +378,19 @@ export class EmailService {
           rec.type || 'TENANT',
           data.templateId || null,
           templateName,
+          emailStatus,
           hasAttachments,
           JSON.stringify(attachmentNames),
           adminSenderId,
           companyId || null,
           data.buildingId || null
         );
-
-        successCount += 1;
       } catch (err) {
         console.error('Error inserting EmailLog for recipient:', rec.id, err);
-        failedCount += 1;
+        if (emailStatus === 'SENT') {
+          successCount -= 1;
+          failedCount += 1;
+        }
       }
     }
 
@@ -543,6 +565,12 @@ export class EmailService {
     const newLogId = `elog-${crypto.randomUUID().slice(0, 8)}`;
 
     try {
+      await sendMail({
+        to: original.recipient,
+        subject: original.subject,
+        html: original.body,
+      });
+
       await prisma.$executeRawUnsafe(`
         INSERT INTO "EmailLog" (
           "id", "subject", "body", "recipient", "recipientName",
@@ -567,9 +595,29 @@ export class EmailService {
         message: `Email successfully resent to ${original.recipient}`,
         resendLogId: newLogId,
       };
-    } catch (err) {
+    } catch (err: any) {
       console.error('Error resending email:', err);
-      throw new AppError('Failed to resend email', 500, 'DB_ERROR');
+      try {
+        await prisma.$executeRawUnsafe(`
+          INSERT INTO "EmailLog" (
+            "id", "subject", "body", "recipient", "recipientName",
+            "templateName", "status", "hasAttachments", "attachmentNames",
+            "senderId", "sentAt", "createdAt"
+          )
+          VALUES ($1, $2, $3, $4, $5, $6, 'FAILED', $7, $8::jsonb, $9, NOW(), NOW())
+        `,
+          newLogId,
+          original.subject,
+          original.body,
+          original.recipient,
+          original.recipientUser?.name || 'Recipient',
+          original.emailTemplate?.name || 'Manual',
+          original.hasAttachments,
+          JSON.stringify(original.attachmentNames || []),
+          senderUserId || null
+        );
+      } catch {}
+      throw new AppError(err?.message || 'Failed to resend email', 500, 'EMAIL_SEND_FAILED');
     }
   }
 }
