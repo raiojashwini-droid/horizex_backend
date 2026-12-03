@@ -55,7 +55,7 @@ export class DocumentsService {
     `;
 
     if (companyId && companyId !== 'all') {
-      query += ` AND (d."companyId" = '${companyId}' OR p."companyId" = '${companyId}' OR pu."companyId" = '${companyId}' OR pl."companyId" = '${companyId}' OR t."companyId" = '${companyId}' OR lt."companyId" = '${companyId}' OR d."companyId" IS NULL)`;
+      query += ` AND (d."companyId" = '${companyId}' OR p."companyId" = '${companyId}' OR pu."companyId" = '${companyId}' OR pl."companyId" = '${companyId}' OR t."companyId" = '${companyId}' OR lt."companyId" = '${companyId}' OR (d."companyId" IS NULL AND d."userId" IS NULL AND d."leaseId" IS NULL))`;
     }
 
     if (type && type !== 'All') {
@@ -147,7 +147,7 @@ export class DocumentsService {
     links.forEach((l) => {
       if (l.entityType === 'PROPERTY') propertyId = l.entityId;
       if (l.entityType === 'UNIT') unitId = l.entityId;
-      if (l.entityType === 'USER') userId = l.entityId;
+      if (l.entityType === 'USER' || l.entityType === 'TENANT') userId = l.entityId;
       if (l.entityType === 'LEASE') leaseId = l.entityId;
     });
 
@@ -205,7 +205,7 @@ export class DocumentsService {
     links.forEach((l) => {
       if (l.entityType === 'PROPERTY') propertyId = l.entityId;
       if (l.entityType === 'UNIT') unitId = l.entityId;
-      if (l.entityType === 'USER') userId = l.entityId;
+      if (l.entityType === 'USER' || l.entityType === 'TENANT') userId = l.entityId;
       if (l.entityType === 'LEASE') leaseId = l.entityId;
     });
 

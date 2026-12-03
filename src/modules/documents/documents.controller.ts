@@ -2,6 +2,7 @@ import { Request, Response, NextFunction } from 'express';
 import { DocumentsService } from './documents.service';
 import { sendSuccess } from '../../utils/apiResponse.util';
 import { uploadBase64Image } from '../../config/cloudinary';
+import { prisma } from '../../config/db';
 
 export const getDocuments = async (req: Request, res: Response, next: NextFunction) => {
   try {
@@ -39,19 +40,42 @@ export const uploadDocument = async (req: Request, res: Response, next: NextFunc
     let fileUrl = req.body.fileUrl || null;
     const fileBase64 = req.body.fileBase64 || (typeof fileUrl === 'string' && fileUrl.startsWith('data:') ? fileUrl : null);
 
-    // Attempt upload to Cloudinary if file data is present
+    // Resolve Cloudinary folder based on linked entity (tenant -> property -> unit -> admin)
+    let targetFolder = 'horizex_documents/admin';
+    const tenantLink = links.find((l: any) => l && (l.entityType === 'USER' || l.entityType === 'TENANT') && l.entityId);
+    const leaseLink = links.find((l: any) => l && l.entityType === 'LEASE' && l.entityId);
+    const propertyLink = links.find((l: any) => l && l.entityType === 'PROPERTY' && l.entityId);
+    const unitLink = links.find((l: any) => l && l.entityType === 'UNIT' && l.entityId);
+
+    if (tenantLink?.entityId) {
+      targetFolder = `horizex_documents/tenants/${tenantLink.entityId}`;
+    } else if (leaseLink?.entityId) {
+      const lease = await prisma.lease.findUnique({ where: { id: leaseLink.entityId }, select: { tenantId: true } }).catch(() => null);
+      if (lease?.tenantId) {
+        targetFolder = `horizex_documents/tenants/${lease.tenantId}`;
+      } else {
+        targetFolder = `horizex_documents/leases/${leaseLink.entityId}`;
+      }
+    } else if (propertyLink?.entityId) {
+      targetFolder = `horizex_documents/properties/${propertyLink.entityId}`;
+    } else if (unitLink?.entityId) {
+      targetFolder = `horizex_documents/units/${unitLink.entityId}`;
+    }
+
+    // Require real Cloudinary upload when fileBase64 is provided (no base64 DB fallback)
     if (fileBase64) {
       try {
-        const cloudRes = await uploadBase64Image(fileBase64, 'horizex_documents');
-        if (cloudRes?.url) {
-          fileUrl = cloudRes.url;
+        const cloudRes = await uploadBase64Image(fileBase64, targetFolder);
+        if (!cloudRes?.url) {
+          return res.status(500).json({ success: false, message: 'Cloudinary upload did not return a URL.' });
         }
+        fileUrl = cloudRes.url;
       } catch (cloudErr: any) {
-        console.warn('Cloudinary upload warning:', cloudErr?.message || cloudErr);
-        // Fallback: keep the base64 data URL so document content is preserved
-        if (!fileUrl) {
-          fileUrl = fileBase64;
-        }
+        console.error('Cloudinary upload error:', cloudErr?.message || cloudErr);
+        return res.status(500).json({
+          success: false,
+          message: cloudErr?.message || 'Failed to upload document to Cloudinary.',
+        });
       }
     }
 

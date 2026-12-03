@@ -203,8 +203,31 @@ export class TenantsService {
     const isInternalEmail = tenant.email.includes('@occupant.internal');
     const displayEmail = isInternalEmail ? '' : tenant.email;
 
+    const leaseIds = (tenant.leases || []).map((l: any) => l.id).filter(Boolean);
+    const tenantDocuments = await prisma.document.findMany({
+      where: {
+        isActive: true,
+        type: { not: 'Insurance' },
+        OR: [
+          { userId: tenant.id },
+          ...(leaseIds.length > 0 ? [{ leaseId: { in: leaseIds } }] : []),
+        ],
+      },
+      orderBy: { createdAt: 'desc' },
+    }).catch(() => []);
+
     return {
       ...tenant,
+      documents: tenantDocuments.map((d) => ({
+        id: d.id,
+        name: d.name,
+        type: d.type,
+        fileUrl: d.fileUrl,
+        fileSize: d.fileSize,
+        mimeType: d.mimeType,
+        expiryDate: d.expiryDate,
+        date: d.createdAt.toISOString().split('T')[0],
+      })),
       name: `${tenant.firstName} ${tenant.lastName}`.trim(),
       email: displayEmail,
       type,

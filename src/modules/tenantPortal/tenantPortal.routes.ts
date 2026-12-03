@@ -920,15 +920,15 @@ router.get('/documents', async (req: Request, res: Response) => {
   try {
     const tenant = await getTenantFromUser(req.user?.userId);
     if (!tenant) return res.json([]);
-    const activeLease = tenant?.leases?.[0];
+    const tenantLeaseIds = (tenant.leases || []).map((l: any) => l.id).filter(Boolean);
 
-    // Fetch real documents from database
+    // Fetch real documents belonging strictly to this tenant (no unit-wide leak, no dummy generated files)
     const dbDocs = await prisma.document.findMany({
       where: {
         OR: [
           { userId: tenant.id },
-          { userId: req.user?.userId },
-          ...(activeLease ? [{ leaseId: activeLease.id }, { unitId: activeLease.unitId }] : [])
+          ...(req.user?.userId ? [{ userId: req.user.userId }] : []),
+          ...(tenantLeaseIds.length > 0 ? [{ leaseId: { in: tenantLeaseIds } }] : [])
         ],
         isActive: true,
         type: { not: 'Insurance' } // Insurance is kept in insurance section
@@ -950,19 +950,6 @@ router.get('/documents', async (req: Request, res: Response) => {
       };
     });
 
-    // If no custom documents yet, generate real baseline Lease Agreement document ONLY if active lease exists
-    if (formatted.length === 0 && activeLease) {
-      formatted.push({
-        id: `lease-${activeLease.id.slice(0, 8)}`,
-        name: `Lease_Agreement_Unit_${activeLease.unit?.unitNumber || '101'}.pdf`,
-        type: 'Agreement',
-        date: activeLease.startDate ? new Date(activeLease.startDate).toISOString().split('T')[0] : '2026-01-01',
-        expiryDate: activeLease.endDate,
-        fileUrl: `/api/tenant/documents/lease-${activeLease.id}/download`,
-        url: `/api/tenant/documents/lease-${activeLease.id}/download`
-      });
-    }
-
     return res.json(formatted);
   } catch (err: any) {
     return res.status(500).json({ message: err.message });
@@ -973,32 +960,10 @@ router.get('/documents/:id/download', async (req: Request, res: Response) => {
   try {
     const tenant = await getTenantFromUser(req.user?.userId);
     if (!tenant) return res.status(404).json({ message: 'Tenant not found' });
-    const activeLease = tenant?.leases?.[0];
+    const tenantLeaseIds = (tenant.leases || []).map((l: any) => l.id).filter(Boolean);
 
     const docId = req.params.id;
     const disposition = (req.query.disposition as string) === 'inline' ? 'inline' : 'attachment';
-
-    if (docId.startsWith('lease-')) {
-      // Generate official lease agreement document text
-      const content = `===================================================
-HORIZEX REAL ESTATE - OFFICIAL LEASE AGREEMENT
-===================================================
-Agreement ID:  ${activeLease?.id || 'AGR-DEMO-001'}
-Tenant Name:   ${tenant.firstName} ${tenant.lastName}
-Tenant Email:  ${tenant.email}
-Property:      ${activeLease?.unit?.property?.name || 'Property'}
-Unit Number:   ${activeLease?.unit?.unitNumber || 'N/A'}
-Lease Term:    ${activeLease?.startDate ? new Date(activeLease.startDate).toLocaleDateString() : 'N/A'} to ${activeLease?.endDate ? new Date(activeLease.endDate).toLocaleDateString() : 'N/A'}
-Monthly Rent:  $${getEffectiveLeaseRent(activeLease).toFixed(2)}
-Deposit:       $${Number(activeLease?.depositAmount || 0).toFixed(2)}
-Status:        ${activeLease?.status || 'ACTIVE'}
-===================================================
-Executed electronically. Verified by Horizex Property Management.
-`;
-      res.setHeader('Content-Type', 'text/plain');
-      res.setHeader('Content-Disposition', `${disposition}; filename=Lease_Agreement_Unit_${activeLease?.unit?.unitNumber || 'N/A'}.txt`);
-      return res.send(content);
-    }
 
     const doc = await prisma.document.findFirst({
       where: {
@@ -1006,8 +971,8 @@ Executed electronically. Verified by Horizex Property Management.
         isActive: true,
         OR: [
           { userId: tenant.id },
-          { userId: req.user?.userId },
-          ...(activeLease ? [{ leaseId: activeLease.id }, { unitId: activeLease.unitId }] : [])
+          ...(req.user?.userId ? [{ userId: req.user.userId }] : []),
+          ...(tenantLeaseIds.length > 0 ? [{ leaseId: { in: tenantLeaseIds } }] : [])
         ]
       }
     });
@@ -1044,11 +1009,20 @@ router.post('/documents', async (req: Request, res: Response) => {
     let finalFileUrl = fileUrl || null;
     if (finalFileUrl && typeof finalFileUrl === 'string' && finalFileUrl.startsWith('data:')) {
       try {
-        const cloudRes = await uploadBase64Image(finalFileUrl, 'horizex_tenant_documents');
-        if (cloudRes?.url) finalFileUrl = cloudRes.url;
+        const cloudRes = await uploadBase64Image(finalFileUrl, `horizex_documents/tenants/${tenant.id}`);
+        if (!cloudRes?.url) {
+          return res.status(500).json({ message: 'Cloudinary upload did not return a URL.' });
+        }
+        finalFileUrl = cloudRes.url;
       } catch (err: any) {
-        console.warn('Tenant portal Cloudinary upload skipped/failed:', err?.message || err);
+        console.error('Tenant portal Cloudinary upload failed:', err?.message || err);
+        return res.status(500).json({
+          message: err?.message || 'Failed to upload document to Cloudinary.',
+        });
       }
+    }
+    if (!finalFileUrl) {
+      return res.status(400).json({ message: 'Document file is required.' });
     }
 
     const doc = await prisma.document.create({
