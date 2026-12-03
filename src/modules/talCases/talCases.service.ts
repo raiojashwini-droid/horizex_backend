@@ -4,10 +4,14 @@ import { createAuditLog } from '../../utils/auditLogger.util';
 
 export class TalCasesService {
   static async listCases(companyId?: string | null) {
-    const where: any = {};
-    if (companyId && companyId !== 'all') {
-      where.property = { companyId };
-    }
+    const where: any = {
+      property: {
+        isActive: true,
+        ...(companyId && companyId !== 'all' ? { companyId } : {}),
+      },
+      unit: { isActive: true },
+      tenant: { isActive: true },
+    };
 
     return prisma.talCase.findMany({
       where,
@@ -249,6 +253,23 @@ export class TalCasesService {
     });
 
     return { success: true, message: 'Attorney deleted successfully' };
+  }
+
+  static async deleteCase(id: string, companyId?: string | null, actorUserId?: string) {
+    const existing = await this.getCaseById(id, companyId);
+
+    await prisma.caseEvent.deleteMany({ where: { talCase: { id } } });
+    await prisma.talCase.delete({ where: { id } });
+
+    await createAuditLog({
+      userId: actorUserId,
+      action: 'DELETE_TAL_CASE',
+      entityType: 'TalCase',
+      entityId: id,
+      oldData: existing,
+    });
+
+    return { success: true, message: 'TAL case deleted successfully' };
   }
 }
 

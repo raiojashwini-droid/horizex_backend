@@ -101,3 +101,14 @@ export const deleteLawyer = async (req: Request, res: Response, next: NextFuncti
   }
 };
 
+export const deleteCase = async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const isSuperAdmin = req.user?.role === 'SUPER_ADMIN' || req.user?.role === 'ADMIN';
+    const companyId = isSuperAdmin ? undefined : req.user?.effectiveCompanyId;
+    const result = await TalCasesService.deleteCase(req.params.id, companyId, req.user?.userId);
+    return sendSuccess(res, result, 200);
+  } catch (err) {
+    return next(err);
+  }
+};
+
