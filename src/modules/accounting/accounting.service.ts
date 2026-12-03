@@ -656,12 +656,6 @@ export class AccountingService {
       };
     }
 
-    if (filters?.startDate || filters?.endDate) {
-      paymentWhere.paidAt = {};
-      if (filters?.startDate) paymentWhere.paidAt.gte = new Date(filters.startDate);
-      if (filters?.endDate) paymentWhere.paidAt.lte = new Date(filters.endDate);
-    }
-
     const payments = await prisma.payment.findMany({
       where: paymentWhere,
       include: {
@@ -693,12 +687,6 @@ export class AccountingService {
       ticketWhere.propertyId = buildingId;
     } else if (account.companyId) {
       ticketWhere.property = { companyId: account.companyId };
-    }
-
-    if (filters?.startDate || filters?.endDate) {
-      ticketWhere.createdAt = {};
-      if (filters?.startDate) ticketWhere.createdAt.gte = new Date(filters.startDate);
-      if (filters?.endDate) ticketWhere.createdAt.lte = new Date(filters.endDate);
     }
 
     const tickets = await prisma.maintenanceTicket.findMany({
@@ -769,14 +757,8 @@ export class AccountingService {
     });
 
     // Fetch BankTransaction records (Deposits, Withdrawals, Expenses, Transfers, Adjustments)
-    const bankTxWhere: any = { bankAccountId: account.id };
-    if (filters?.startDate || filters?.endDate) {
-      bankTxWhere.transactionDate = {};
-      if (filters.startDate) bankTxWhere.transactionDate.gte = new Date(filters.startDate);
-      if (filters.endDate) bankTxWhere.transactionDate.lte = new Date(filters.endDate);
-    }
     const bankTxs = await prisma.bankTransaction.findMany({
-      where: bankTxWhere,
+      where: { bankAccountId: account.id },
       orderBy: { transactionDate: 'desc' },
     });
 
@@ -857,11 +839,18 @@ export class AccountingService {
     // Ensure all transactions including initial opening balance are sorted by date descending
     transactions.sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime());
 
-    const totalCredits = transactions
+    // Apply startDate / endDate filters cleanly on YYYY-MM-DD strings after running balances are calculated
+    const filteredTransactions = transactions.filter((t) => {
+      if (filters?.startDate && t.date < filters.startDate) return false;
+      if (filters?.endDate && t.date > filters.endDate) return false;
+      return true;
+    });
+
+    const totalCredits = filteredTransactions
       .filter((t) => t.type === 'CREDIT')
       .reduce((sum, t) => sum + t.amount, 0);
 
-    const totalDebits = transactions
+    const totalDebits = filteredTransactions
       .filter((t) => t.type === 'DEBIT')
       .reduce((sum, t) => sum + t.amount, 0);
 
@@ -876,7 +865,7 @@ export class AccountingService {
         balance: currentBalance,
         companyName: account.company?.name || '',
       },
-      transactions,
+      transactions: filteredTransactions,
       summary: {
         currentBalance,
         totalCredits: Math.round(totalCredits * 100) / 100,
