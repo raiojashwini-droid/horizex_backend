@@ -10,6 +10,8 @@ import {
   updateLawyer,
   deleteLawyer,
   deleteCase,
+  uploadCaseDocument,
+  deleteCaseDocument,
 } from './talCases.controller';
 import { validateRequest } from '../../middlewares/validate.middleware';
 import {
@@ -82,6 +84,18 @@ router.put(
   '/tasks/:id',
   authorizeRoles('SUPER_ADMIN', 'COMPANY_ADMIN', 'PROPERTY_MANAGER'),
   completeTask
+);
+
+router.post(
+  '/:id/documents',
+  authorizeRoles('SUPER_ADMIN', 'COMPANY_ADMIN', 'PROPERTY_MANAGER'),
+  uploadCaseDocument
+);
+
+router.delete(
+  '/:id/documents',
+  authorizeRoles('SUPER_ADMIN', 'COMPANY_ADMIN', 'PROPERTY_MANAGER'),
+  deleteCaseDocument
 );
 
 router.delete(

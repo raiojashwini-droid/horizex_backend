@@ -1,6 +1,7 @@
 import { prisma } from '../../config/db';
 import { AppError } from '../../middlewares/errorHandler';
 import { createAuditLog } from '../../utils/auditLogger.util';
+import { uploadBase64Image } from '../../config/cloudinary';
 
 export class TalCasesService {
   static async listCases(companyId?: string | null) {
@@ -62,6 +63,7 @@ export class TalCasesService {
       filingDate: string;
       amountClaimed: number;
       evidenceUrls?: string[];
+      evidenceFiles?: Array<{ name?: string; fileBase64: string }>;
       lawyerId?: string | null;
       lawyerName?: string | null;
     },
@@ -96,6 +98,23 @@ export class TalCasesService {
       }
     }
 
+    const uploadedUrls: string[] = [...(data.evidenceUrls ?? [])];
+    if (Array.isArray(data.evidenceFiles) && data.evidenceFiles.length > 0) {
+      const folder = `horizex_documents/tal_cases/${data.docketNumber}`;
+      for (const f of data.evidenceFiles) {
+        if (!f?.fileBase64) continue;
+        try {
+          const cloudRes = await uploadBase64Image(f.fileBase64, folder);
+          if (!cloudRes?.url) {
+            throw new AppError('Cloudinary upload did not return a URL', 500, 'CLOUDINARY_UPLOAD_FAILED');
+          }
+          uploadedUrls.push(cloudRes.url);
+        } catch (err: any) {
+          throw new AppError(err?.message || 'Failed to upload TAL evidence to Cloudinary', 500, 'CLOUDINARY_UPLOAD_FAILED');
+        }
+      }
+    }
+
     const talCase = await prisma.talCase.create({
       data: {
         propertyId: data.propertyId,
@@ -106,7 +125,7 @@ export class TalCasesService {
         docketNumber: data.docketNumber,
         filingDate: new Date(data.filingDate),
         amountClaimed: data.amountClaimed,
-        evidenceUrls: data.evidenceUrls ?? [],
+        evidenceUrls: uploadedUrls,
         status: 'FILED',
       },
       include: {
@@ -270,6 +289,72 @@ export class TalCasesService {
     });
 
     return { success: true, message: 'TAL case deleted successfully' };
+  }
+
+  static async addEvidenceDocument(
+    caseId: string,
+    companyId: string | null | undefined,
+    data: { fileBase64: string; name?: string },
+    actorUserId?: string
+  ) {
+    const existing = await this.getCaseById(caseId, companyId);
+    if (!data.fileBase64) {
+      throw new AppError('File is required', 400, 'FILE_REQUIRED');
+    }
+
+    const folder = `horizex_documents/tal_cases/${existing.docketNumber}`;
+    let cloudUrl = '';
+    try {
+      const cloudRes = await uploadBase64Image(data.fileBase64, folder);
+      if (!cloudRes?.url) {
+        throw new AppError('Cloudinary upload did not return a URL', 500, 'CLOUDINARY_UPLOAD_FAILED');
+      }
+      cloudUrl = cloudRes.url;
+    } catch (err: any) {
+      throw new AppError(err?.message || 'Failed to upload TAL document to Cloudinary', 500, 'CLOUDINARY_UPLOAD_FAILED');
+    }
+
+    const updated = await prisma.talCase.update({
+      where: { id: caseId },
+      data: {
+        evidenceUrls: [...(existing.evidenceUrls || []), cloudUrl],
+      },
+    });
+
+    await createAuditLog({
+      userId: actorUserId,
+      action: 'UPLOAD_TAL_DOCUMENT',
+      entityType: 'TalCase',
+      entityId: caseId,
+      newData: { url: cloudUrl, name: data.name },
+    });
+
+    return { url: cloudUrl, evidenceUrls: updated.evidenceUrls };
+  }
+
+  static async removeEvidenceDocument(
+    caseId: string,
+    companyId: string | null | undefined,
+    urlToRemove: string,
+    actorUserId?: string
+  ) {
+    const existing = await this.getCaseById(caseId, companyId);
+    const nextUrls = (existing.evidenceUrls || []).filter((u) => u !== urlToRemove);
+
+    const updated = await prisma.talCase.update({
+      where: { id: caseId },
+      data: { evidenceUrls: nextUrls },
+    });
+
+    await createAuditLog({
+      userId: actorUserId,
+      action: 'DELETE_TAL_DOCUMENT',
+      entityType: 'TalCase',
+      entityId: caseId,
+      oldData: { url: urlToRemove },
+    });
+
+    return { evidenceUrls: updated.evidenceUrls };
   }
 }
 

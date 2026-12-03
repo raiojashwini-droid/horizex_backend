@@ -112,3 +112,26 @@ export const deleteCase = async (req: Request, res: Response, next: NextFunction
   }
 };
 
+export const uploadCaseDocument = async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const isSuperAdmin = req.user?.role === 'SUPER_ADMIN' || req.user?.role === 'ADMIN';
+    const companyId = isSuperAdmin ? undefined : req.user?.effectiveCompanyId;
+    const result = await TalCasesService.addEvidenceDocument(req.params.id, companyId, req.body, req.user?.userId);
+    return sendSuccess(res, result, 201);
+  } catch (err) {
+    return next(err);
+  }
+};
+
+export const deleteCaseDocument = async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const isSuperAdmin = req.user?.role === 'SUPER_ADMIN' || req.user?.role === 'ADMIN';
+    const companyId = isSuperAdmin ? undefined : req.user?.effectiveCompanyId;
+    const url = req.body?.url || (req.query?.url as string);
+    const result = await TalCasesService.removeEvidenceDocument(req.params.id, companyId, url, req.user?.userId);
+    return sendSuccess(res, result, 200);
+  } catch (err) {
+    return next(err);
+  }
+};
+

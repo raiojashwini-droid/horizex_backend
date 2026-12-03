@@ -9,6 +9,15 @@ export const createTalCaseSchema = z.object({
     filingDate: z.string().datetime('Valid filing date is required'),
     amountClaimed: z.number().nonnegative('Amount claimed must be positive or zero'),
     evidenceUrls: z.array(z.string().url()).optional().default([]),
+    evidenceFiles: z
+      .array(
+        z.object({
+          name: z.string().optional(),
+          fileBase64: z.string().min(1),
+        })
+      )
+      .optional()
+      .default([]),
     lawyerId: z.string().uuid().optional().nullable(),
     lawyerName: z.string().optional().nullable(),
   }),
