@@ -27,6 +27,7 @@ router.get('/:id/download', downloadDocument);
 
 // Document CRUD
 router.get('/', getDocuments);
+router.post('/', uploadDocument);
 router.post('/upload', uploadDocument);
 router.put('/:id', updateDocument);
 router.delete('/:id', deleteDocument);
