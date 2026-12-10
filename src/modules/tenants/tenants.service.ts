@@ -880,7 +880,7 @@ export class TenantsService {
           throw new Error('Valid email is required');
         }
         if (type === 'Company' && !companyName) {
-          throw new Error('Company Name is required for Company tenant');
+          throw new Error('Company Legal Name is required for Company tenant');
         }
         if (type !== 'Company' && (!firstName || !lastName)) {
           throw new Error('First Name and Last Name are required');
@@ -889,7 +889,7 @@ export class TenantsService {
         let parentId: string | null = null;
         if (type === 'Resident') {
           if (!parentEmail) {
-            throw new Error('Parent Tenant Email is required for Resident');
+            throw new Error('Responsible Tenant Email is required for Resident');
           }
           parentId = createdByEmail.get(parentEmail) || null;
           if (!parentId) {
@@ -900,7 +900,7 @@ export class TenantsService {
             parentId = parentTenant?.id || null;
           }
           if (!parentId) {
-            throw new Error(`Parent tenant not found for email: ${parentEmail}`);
+            throw new Error(`Responsible tenant not found for email: ${parentEmail}`);
           }
         }
 
@@ -909,7 +909,7 @@ export class TenantsService {
           type !== 'Company'
             ? rawPassword.length >= 6
               ? rawPassword
-              : `Horizex@${crypto.randomBytes(3).toString('hex')}`
+              : 'Password@123'
             : undefined;
 
         const tenant = await this.createTenant(
@@ -919,6 +919,7 @@ export class TenantsService {
             firstName: firstName || (type === 'Company' ? companyName : ''),
             lastName: lastName || (type === 'Company' ? 'Tenant' : ''),
             companyName: type === 'Company' ? companyName : null,
+            companyDetails: type === 'Company' ? cleanVal(row.companyDetails) : null,
             email,
             phone: cleanVal(row.phone),
             emergencyContact: cleanVal(row.emergencyContact),
@@ -927,6 +928,10 @@ export class TenantsService {
             state: cleanVal(row.state),
             postalCode: cleanVal(row.postalCode),
             country: cleanVal(row.country),
+            propertyId: type === 'Resident' ? cleanVal(row.propertyId) || null : null,
+            propertyName: type === 'Resident' ? cleanVal(row.buildingName) || null : null,
+            unitId: type === 'Resident' ? cleanVal(row.unitId) || null : null,
+            unitNumber: type === 'Resident' ? cleanVal(row.unitNumber) || null : null,
             parentId,
             password,
           },
