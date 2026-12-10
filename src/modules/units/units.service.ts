@@ -1384,5 +1384,89 @@ export class UnitsService {
 
     return { success: true, isActive: ready };
   }
+
+  static async bulkImportUnits(
+    rows: Array<Record<string, any>>,
+    companyId?: string | null,
+    actorUserId?: string
+  ) {
+    if (!Array.isArray(rows) || rows.length === 0) {
+      throw new AppError('No unit rows provided for import', 400, 'EMPTY_IMPORT');
+    }
+
+    const properties = await prisma.property.findMany({
+      where: companyId ? { companyId } : undefined,
+      select: { id: true, name: true, companyId: true },
+    });
+
+    const propertyByName = new Map<string, string>();
+    for (const p of properties) {
+      if (p.name) {
+        propertyByName.set(p.name.trim().toLowerCase(), p.id);
+      }
+    }
+
+    const created: any[] = [];
+    const errors: Array<{ row: number; unitNumber?: string; message: string }> = [];
+
+    for (let i = 0; i < rows.length; i++) {
+      const row = rows[i] || {};
+      const rowNum = Number(row.rowNumber || i + 1);
+      const unitNumber = String(row.unitNumber ?? '').trim();
+
+      try {
+        let propertyId = row.propertyId ? String(row.propertyId).trim() : '';
+        if (!propertyId && row.buildingName) {
+          const matchedId = propertyByName.get(String(row.buildingName).trim().toLowerCase());
+          if (matchedId) {
+            propertyId = matchedId;
+          }
+        }
+
+        if (!propertyId) {
+          throw new Error(
+            row.buildingName
+              ? `Building "${row.buildingName}" not found`
+              : 'Building / Property is required'
+          );
+        }
+
+        if (!unitNumber) {
+          throw new Error('Unit Number is required');
+        }
+
+        const unit = await this.createUnit(
+          {
+            propertyId,
+            unitNumber,
+            floor: row.floor !== undefined && row.floor !== '' && row.floor !== 'N/A' ? Number(row.floor) : 1,
+            bedrooms: row.bedrooms !== undefined && row.bedrooms !== '' && row.bedrooms !== 'N/A' ? Number(row.bedrooms) : 1,
+            bathrooms: row.bathrooms !== undefined && row.bathrooms !== '' && row.bathrooms !== 'N/A' ? Number(row.bathrooms) : 1,
+            squareFeet: row.squareFeet !== undefined && row.squareFeet !== '' && row.squareFeet !== 'N/A' ? Number(row.squareFeet) : null,
+            baseRent: row.baseRent !== undefined && row.baseRent !== '' && row.baseRent !== 'N/A' ? Number(row.baseRent) : 1200,
+            unitType: row.unitType && row.unitType !== 'N/A' ? String(row.unitType).trim() : null,
+            rentalMode: row.rentalMode && row.rentalMode !== 'N/A' ? String(row.rentalMode).trim() : undefined,
+            status: 'VACANT',
+          },
+          companyId,
+          actorUserId
+        );
+
+        created.push(unit);
+      } catch (err: any) {
+        errors.push({
+          row: rowNum,
+          unitNumber: unitNumber || undefined,
+          message: err?.message || 'Failed to import unit',
+        });
+      }
+    }
+
+    return {
+      createdCount: created.length,
+      failedCount: errors.length,
+      errors,
+    };
+  }
 }
 

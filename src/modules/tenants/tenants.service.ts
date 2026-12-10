@@ -1,4 +1,5 @@
 import { prisma } from '../../config/db';
+import crypto from 'crypto';
 import { AppError } from '../../middlewares/errorHandler';
 import { createAuditLog } from '../../utils/auditLogger.util';
 import { hashPassword } from '../../utils/password.util';
@@ -834,5 +835,119 @@ export class TenantsService {
     });
 
     return { success: true, message: 'Vehicle deleted successfully' };
+  }
+
+  static async bulkImportTenants(
+    rows: Array<Record<string, any>>,
+    companyId: string,
+    actorUserId?: string
+  ) {
+    if (!Array.isArray(rows) || rows.length === 0) {
+      throw new AppError('No tenant rows provided for import', 400, 'EMPTY_IMPORT');
+    }
+
+    // Process Individual & Company before Resident so Residents can reference parents from the same sheet
+    const indexedRows: Array<Record<string, any> & { rowNumber: number }> = rows.map((r, idx) => ({
+      ...r,
+      rowNumber: Number(r?.rowNumber || idx + 1),
+    }));
+    const orderedRows = [
+      ...indexedRows.filter((r) => String(r.type || 'Individual').trim().toLowerCase() !== 'resident'),
+      ...indexedRows.filter((r) => String(r.type || 'Individual').trim().toLowerCase() === 'resident'),
+    ];
+
+    const created: any[] = [];
+    const errors: Array<{ row: number; email?: string; message: string }> = [];
+    const createdByEmail = new Map<string, string>();
+
+    const cleanVal = (v: any) => {
+      const s = String(v ?? '').trim();
+      return s === 'N/A' ? '' : s;
+    };
+
+    for (const row of orderedRows) {
+      const rawType = String(row.type || 'Individual').trim().toLowerCase();
+      const type =
+        rawType === 'company' ? 'Company' : rawType === 'resident' ? 'Resident' : 'Individual';
+      const email = cleanVal(row.email).toLowerCase();
+      const firstName = cleanVal(row.firstName);
+      const lastName = cleanVal(row.lastName);
+      const companyName = cleanVal(row.companyName);
+      const parentEmail = cleanVal(row.parentEmail).toLowerCase();
+
+      try {
+        if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+          throw new Error('Valid email is required');
+        }
+        if (type === 'Company' && !companyName) {
+          throw new Error('Company Name is required for Company tenant');
+        }
+        if (type !== 'Company' && (!firstName || !lastName)) {
+          throw new Error('First Name and Last Name are required');
+        }
+
+        let parentId: string | null = null;
+        if (type === 'Resident') {
+          if (!parentEmail) {
+            throw new Error('Parent Tenant Email is required for Resident');
+          }
+          parentId = createdByEmail.get(parentEmail) || null;
+          if (!parentId) {
+            const parentTenant = await prisma.tenant.findFirst({
+              where: { email: parentEmail, isActive: true },
+              select: { id: true },
+            });
+            parentId = parentTenant?.id || null;
+          }
+          if (!parentId) {
+            throw new Error(`Parent tenant not found for email: ${parentEmail}`);
+          }
+        }
+
+        const rawPassword = cleanVal(row.password);
+        const password =
+          type !== 'Company'
+            ? rawPassword.length >= 6
+              ? rawPassword
+              : `Horizex@${crypto.randomBytes(3).toString('hex')}`
+            : undefined;
+
+        const tenant = await this.createTenant(
+          {
+            companyId,
+            type,
+            firstName: firstName || (type === 'Company' ? companyName : ''),
+            lastName: lastName || (type === 'Company' ? 'Tenant' : ''),
+            companyName: type === 'Company' ? companyName : null,
+            email,
+            phone: cleanVal(row.phone),
+            emergencyContact: cleanVal(row.emergencyContact),
+            street: cleanVal(row.street),
+            city: cleanVal(row.city),
+            state: cleanVal(row.state),
+            postalCode: cleanVal(row.postalCode),
+            country: cleanVal(row.country),
+            parentId,
+            password,
+          },
+          actorUserId
+        );
+
+        createdByEmail.set(email, tenant.id);
+        created.push(tenant);
+      } catch (err: any) {
+        errors.push({
+          row: row.rowNumber,
+          email: email || undefined,
+          message: err?.message || 'Failed to import tenant',
+        });
+      }
+    }
+
+    return {
+      createdCount: created.length,
+      failedCount: errors.length,
+      errors,
+    };
   }
 }

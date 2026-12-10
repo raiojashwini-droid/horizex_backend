@@ -3,6 +3,7 @@ import {
   listTenants,
   getTenant,
   createTenant,
+  bulkImportTenants,
   updateTenant,
   deleteTenant,
   sendTenantInvite,
@@ -48,6 +49,12 @@ router.post(
   authorizeRoles('SUPER_ADMIN', 'COMPANY_ADMIN', 'PROPERTY_MANAGER'),
   validateRequest(createTenantSchema),
   createTenant
+);
+
+router.post(
+  '/bulk-import',
+  authorizeRoles('SUPER_ADMIN', 'COMPANY_ADMIN', 'PROPERTY_MANAGER', 'ADMIN'),
+  bulkImportTenants
 );
 
 router.get(

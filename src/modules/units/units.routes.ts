@@ -4,6 +4,7 @@ import {
   getUnit,
   getVacantBedrooms,
   createUnit,
+  bulkImportUnits,
   updateUnit,
   deleteUnit,
   getReadinessDashboard,
@@ -44,6 +45,12 @@ router.post(
   authorizeRoles('SUPER_ADMIN', 'COMPANY_ADMIN', 'PROPERTY_MANAGER', 'ADMIN'),
   validateRequest(createUnitSchema),
   createUnit
+);
+
+router.post(
+  '/bulk-import',
+  authorizeRoles('SUPER_ADMIN', 'COMPANY_ADMIN', 'PROPERTY_MANAGER', 'ADMIN'),
+  bulkImportUnits
 );
 
 router.get(

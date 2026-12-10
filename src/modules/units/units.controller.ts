@@ -62,6 +62,25 @@ export const createUnit = async (req: Request, res: Response, next: NextFunction
   }
 };
 
+export const bulkImportUnits = async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const isSuperAdmin = req.user?.role === 'SUPER_ADMIN' || req.user?.role === 'ADMIN';
+    const queryCompanyId = (req.body?.companyId as string) || (req.headers['x-company-context'] as string);
+    const companyId =
+      queryCompanyId && queryCompanyId !== 'all'
+        ? queryCompanyId
+        : isSuperAdmin
+        ? undefined
+        : req.user?.effectiveCompanyId;
+
+    const rows = Array.isArray(req.body?.units) ? req.body.units : [];
+    const result = await UnitsService.bulkImportUnits(rows, companyId, req.user?.userId);
+    return sendSuccess(res, result, 200);
+  } catch (err) {
+    return next(err);
+  }
+};
+
 export const updateUnit = async (req: Request, res: Response, next: NextFunction) => {
   try {
     const isSuperAdmin = req.user?.role === 'SUPER_ADMIN' || req.user?.role === 'ADMIN';

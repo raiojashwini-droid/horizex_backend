@@ -53,6 +53,34 @@ export const createTenant = async (req: Request, res: Response, next: NextFuncti
   }
 };
 
+export const bulkImportTenants = async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    let companyId =
+      req.body?.companyId ||
+      (req.headers['x-company-context'] as string) ||
+      req.user?.effectiveCompanyId ||
+      req.user?.companyId;
+
+    if (!companyId || companyId === 'all') {
+      const firstComp = await prisma.company.findFirst({
+        where: { isActive: true },
+        select: { id: true },
+      });
+      companyId = firstComp?.id;
+    }
+
+    if (!companyId) {
+      throw new AppError('companyId is required', 400, 'COMPANY_ID_REQUIRED');
+    }
+
+    const rows = Array.isArray(req.body?.tenants) ? req.body.tenants : [];
+    const result = await TenantsService.bulkImportTenants(rows, companyId, req.user?.userId);
+    return sendSuccess(res, result, 200);
+  } catch (err) {
+    return next(err);
+  }
+};
+
 export const updateTenant = async (req: Request, res: Response, next: NextFunction) => {
   try {
     const requestedCompanyId = (req.query.companyId as string) || req.user?.effectiveCompanyId;
